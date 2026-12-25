@@ -1,6 +1,6 @@
 {
 	"name": "pi-roam-tiles",
-	"version": "0.2.2",
+	"version": "0.3.0",
 	"description": "Several chats side by side in Pi Roam, with documents, widgets, diffs and terminals in tiles between them.",
 	"type": "module",
 	"license": "MIT",

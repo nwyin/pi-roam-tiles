@@ -5,7 +5,8 @@ between them. Made for wide screens.
 
 [![Tiles for Pi Roam — northern lights over a fjord][cover]][trailer]
 
-**[Watch the 32-second trailer][trailer]** · MP4 · 720p · 6.6 MB
+**[Watch the 32-second trailer][trailer]** · MP4 · 720p · 6.6 MB. It shows 0.2, where tiles had a page of their own and a
+click added one; from 0.3 on they open where the chat is, by Alt+click.
 
 [cover]: docs/cover.png
 [trailer]: https://github.com/nwyin/pi-roam-tiles/raw/refs/heads/main/docs/tiles-share.mp4
@@ -17,44 +18,50 @@ Hermes Desktop, onto Pi Roam's own pane grid.
 
 ## For people
 
-**Tiles** in the sidebar opens your tiles. The sidebar stays where it is.
+There is no page to go to: one chat looks as it always did, and a second one opens beside it.
 
-- **Add a tile:** click a chat, a document or a widget in the sidebar while the tiles show. **+** in the bar lists them
-  too, with the side views of the chat in use (its changes, files or terminals without the chat). From anywhere, a row's
-  menu has **Open in tiles**.
-- **Drag from the sidebar:** near a tile's edge it opens on that side, in the middle it takes the tile's place. On a
-  message field it is a mention, as ever.
-- **Alt+click** in the sidebar opens a chat alone, as a click does everywhere else.
-- **New chat in a tile** starts one beside the others, in the project of the tile in use. There is one not started yet
-  per project, as Pi Roam keeps one unsent message for each.
-- **Layouts:** columns, grid, one main tile with the rest stacked, or a spiral, and each of them turned. Tiles too narrow
-  for a chat wrap into rows, and where one more would leave too little of each, it opens as a tab on the one in use.
+- **Beside:** **Alt+click** a chat, a document or a widget in the sidebar. Or drag it to the border around the chat that
+  shows, pick **Open beside** in its row's menu, or press the button in the title bar, which lists the side views of the
+  chat in use too (its changes, files or terminals without the chat). Alt+click **New** starts a new chat beside.
+- **A plain click** in the sidebar shows a chat in the place of the one in use, so looking at one moves nothing else. One
+  that is open is only gone to.
+- **In the sidebar,** a small mark says which are open, and the one in use is highlighted.
+- **Back to one:** close the others, or `mod+;` `o` closes them all at once. To see one large for a while, fill the page
+  with it (`mod+;` `f`): the sidebar then goes from chat to chat as ever, and the others are there when you are done.
+- **Layouts,** in the title bar: columns, grid, one main tile with the rest stacked, or a spiral, and each of them turned.
+  Tiles too narrow for a chat wrap into rows, and where one more would leave too little of each, it opens as a tab on the
+  one in use.
 - **Your own arrangement:** drag a tab to a tile's edge, or onto another's tabs to stack them; drag the lines between
-  tiles. Once you build something no layout makes, it is left as you made it, until you pick a layout again.
-- **Saved tiles** keeps what is open under a name, and brings it back.
+  tiles; drag from the sidebar to the border around a tile. Dropped in the chat itself, on its messages or its message
+  box, it is a mention, as ever; the middle of a document or a widget gives its place. Once you build something no
+  layout makes, it is left as you made it, until you pick a layout again.
+- **Saved tiles** keeps what is open under a name. The sidebar lists them: a press brings one back.
 - A tab says what its chat does: “(needs you)” and a yellow dot, a mark while it works, “(failed)” when it did.
 
-Tiles, layout and saved sets are yours, on this device, and there again after a reload. On a phone one tile shows at a
-time.
+Tiles, layout and saved sets are yours, on this device, and there again after a reload.
 
 | Keys (`mod` is Ctrl, or Cmd on a Mac) | |
 | --- | --- |
-| `mod+;` `t` | Open the tiles, from anywhere |
-| `mod+;` `a` | Add a tile |
-| `mod+;` `Enter` | New chat in a tile |
+| `mod+;` `a` | Open another beside |
+| `mod+;` `Enter` | New chat beside |
 | `mod+;` arrow | Go to the tile there (Pi Roam's own) |
 | `mod+;` `Alt`+arrow | Swap with the tile there |
 | `mod+;` `m` | Make this the main tile |
 | `mod+;` `f` | Fill the page with this tile, and back |
+| `mod+;` `o` | Keep only this tile |
+| `mod+;` `w` | Close the tile (Pi Roam's own) |
 | `mod+;` `Space` | Next layout |
 | `mod+;` `/` | Turn the layout |
 | `mod+;` `s` | Saved tiles |
-| `mod+;` `w` | Close the tile (Pi Roam's own) |
+| `mod+;` `t` | Show the tiles again, from another page |
 
 All can be changed in Pi's keyboard settings.
 
 ## Good to know
 
+- **While there are tiles, chats show among them,** also one you come to by a link, a command or a first message: in the
+  place of the one in use. A link to one message of a chat still opens that chat alone, and so does Back.
+- **A chat opened in another browser tab** is alone there, whatever is open in this one.
 - **A chat in a tile counts as read** as its answers come, also while you look at another tile.
 - **A widget loads again when a layout moves it:** browsers reload a frame that changes its place in the page. What it
   saved with `pi.state` stays. Opening or closing another tile in the same row leaves it alone.
@@ -67,7 +74,8 @@ All can be changed in Pi's keyboard settings.
 - **In two browser tabs,** saved tiles are the same in both. What is open is each tab's own; after a reload it is what
   the last change in either left.
 - A tile whose view stops with an error says so in its place. The others go on.
-- Dragging from the sidebar needs a mouse. On a touch screen use **+** or a row's menu.
+- Alt+click and dragging need a keyboard and a mouse. On a touch screen use a row's menu. On a phone one tile shows at a
+  time.
 - Tested in Chromium on Linux, with Pi Roam 1.10 and 1.11. Not tested: Firefox, Safari, macOS and Windows.
 
 ## Install
@@ -92,13 +100,17 @@ It has no agent tools, makes no network calls and reads no files. Its server par
 - **The keyboard's focus stays put.** A message field takes the focus once its chat has loaded, so with several loading
   one could take the words typed in another. A field still loading that takes it without a press or Tab gives it back
   (`focus-guard.ts`).
-- **Clicks:** while the tiles show, a click on any link marked `data-coding-row` (a session) or `data-coding-thing` (a
-  document, a widget) with its id opens a tile, also one another plugin draws.
-- **What it takes from Pi Roam's own page** beyond its API are those two marks, the grid's `data-pane-…` ones, and the
-  few in `tiles.module.css`. The browser tests run weekly against the newest Pi Roam, to notice when one changes.
+- **One chat is Pi Roam's own page,** at its own address, with none of this in it. From two on they are on a page of the
+  plugin's, drawn as the chat's is; back at one, that one's page takes its place. `chat-area.tsx` decides which.
+- **Clicks** are taken on any link marked `data-coding-row` (a session) or `data-coding-thing` (a document, a widget) with
+  its id, also one another plugin draws. The marks in the sidebar are a style sheet over the same links
+  (`open-marks.ts`).
+- **What it takes from Pi Roam's own page** beyond its API are those two marks, the grid's `data-pane-…` ones, the address
+  of the start screen (`~new`), and the few in `tiles.module.css`. The browser tests run weekly against the newest Pi
+  Roam, to notice when one changes.
 - **Long chats side by side stay fast.** The browser weighs Pi Roam's styles anew for the whole page at each key, and
   every long chat adds to that. What is scrolled out of sight is left out (`content-visibility`).
-- The tree's own row for the page is hidden with CSS, as the button above it leads to the same place.
+- The tree's own row for the page is hidden with CSS, as it is no place to go.
 
 ## Work on it
 

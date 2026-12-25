@@ -1,8 +1,8 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "nwyin.tiles",
-	"version": "0.2.2",
+	"version": "0.3.0",
 	"title": "Tiles",
 	"description": "Several chats side by side, with documents, widgets, diffs and terminals in tiles between them.",
-	"requires": ["pi.coding", "pi.sessions", "pi.layout", "pi.transcript"]
+	"requires": ["pi.chrome", "pi.coding", "pi.sessions", "pi.layout", "pi.transcript"]
 }

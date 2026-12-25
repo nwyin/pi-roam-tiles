@@ -7,23 +7,26 @@
 	min-inline-size: 0;
 }
 
-.bar {
-	align-items: center;
-	display: flex;
-	flex: none;
-	gap: var(--semantic-dimension-space-gap-small);
-	justify-content: space-between;
-	padding-block-end: var(--semantic-dimension-space-padding-small);
-}
-
-.group {
+.controls {
 	align-items: center;
 	display: flex;
 	gap: var(--semantic-dimension-space-gap-x-small);
 }
 
-.group:last-child {
-	margin-inline-start: auto;
+/* The chat area's own look: Pi Roam sets a page like this one below an empty title row and in from the edges, a chat at
+   neither. Its tabs go up into the row by themselves where there is room. */
+[data-coding-title-row]:has(+ * [data-tiles]) {
+	display: none;
+}
+
+[data-coding-title-row] + *:has([data-tiles]) {
+	padding: 0;
+}
+
+[data-coding-hosted-view]:has([data-tiles]) {
+	margin: 0;
+	overflow: hidden;
+	padding: 0;
 }
 
 .button[aria-pressed="true"] {
@@ -120,12 +123,76 @@
 	z-index: 6;
 }
 
-.open[aria-current] {
-	background: var(--semantic-color-background-fill-ghost-neutral-active);
+/* Pi Roam's sign that a drop mentions, only over the part of a chat where one does (`zones.ts`); one for files, over all
+   of it. */
+@media (width >= 48rem) {
+	:is([data-tiles], [data-coding-session]) [data-attach-drop-scrim]:not([data-attach-drop-scrim="files"]) {
+		inset: min(20%, 160px) min(20%, 160px) 48px;
+	}
 }
 
-/* The button stands above the tree, and in every tab of a sidebar that has some: the tree's own row would be a second
-   way to the same page. A thing's row only: a place's item holds the rows below it. */
+.dropBeside {
+	position: fixed;
+}
+
+.savedLabel {
+	align-items: center;
+	color: var(--semantic-color-text-secondary);
+	display: flex;
+	min-block-size: var(--semantic-dimension-size-medium);
+	padding-inline: var(--rail-row-start, 8px) var(--rail-row-end, 8px);
+}
+
+.savedList {
+	gap: 0;
+}
+
+.savedRow {
+	align-items: center;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	position: relative;
+}
+
+.savedCount,
+.savedMore {
+	grid-area: 1 / 2;
+	justify-self: end;
+	margin-inline-end: var(--rail-row-end, 8px);
+	position: relative;
+}
+
+.savedCount {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	pointer-events: none;
+}
+
+.savedRow > a {
+	font: var(--semantic-typography-ui-secondary);
+	grid-area: 1 / 1 / 2 / 3;
+	padding-inline-start: var(--rail-row-start, 8px);
+}
+
+.savedMore:not(:focus-visible, [data-popup-open]) {
+	opacity: 0;
+}
+
+.savedRow:hover > .savedMore {
+	opacity: 1;
+}
+
+.savedRow:is(:hover, :focus-within) > .savedCount {
+	visibility: hidden;
+}
+
+/* Each tile says what it shows: the page they are on needs no name in the title bar. */
+[data-title-bar-slot="title"]:has([data-tiles-kind]) {
+	display: none;
+}
+
+/* The page the tiles are drawn on is no place to go: its row in the tree is left out. A thing's row only: a place's item
+   holds the rows below it. */
 [data-coding-item]:not([data-coding-item-of]):has([data-tiles-kind]) {
 	display: none;
 }

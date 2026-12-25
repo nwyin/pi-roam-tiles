@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web/layout";
 import {
 	close,
+	countOf,
 	type Desk,
 	EMPTY,
 	edit,
@@ -19,21 +20,25 @@ import {
 	focus,
 	isFull,
 	MOST_TILES,
+	onlyUsed,
 	open,
 	paneOf,
 	parseDesk,
 	parseSaved,
 	refit,
 	saveable,
+	startedFrom,
 	swap,
 	type Tile,
 	toFront,
 	toggleFull,
 	usedOf,
+	visit,
 	withLayout,
 	withSaved,
 } from "../desk.ts";
 import { type Area, gridColumns, LAYOUTS, sizesOf } from "../layouts.ts";
+import { edgeAt } from "../zones.ts";
 
 const ULTRAWIDE: Area = { width: 3200, height: 1300 };
 const chat = (name: string): Tile => ({ kind: "session", session: name as SessionId });
@@ -159,12 +164,38 @@ it("changes places with a neighbour and with the first", () => {
 	assert.equal(toFront(desk).focused, at("c"));
 });
 
-it("fills the desk with one tile until another is gone to", () => {
+it("fills the desk with one tile, whichever is gone to, until another comes beside", () => {
 	const full = toggleFull(opened("abc"));
 	assert.equal(isFull(full), true);
 	assert.equal(isFull(toggleFull(full)), false);
-	assert.equal(isFull(focus(full, at("a"))), false);
+	const other = focus(full, at("a"));
+	assert.deepEqual([isFull(other), usedOf(other)], [true, at("a")]);
+	const glanced = visit(other, chat("d"), ULTRAWIDE);
+	assert.deepEqual([isFull(glanced), usedOf(glanced), drawn(glanced.tree)], [true, at("d"), "[d b c]"]);
 	assert.equal(isFull(open(full, chat("d"), LAYOUT, ULTRAWIDE)), false);
+});
+
+it("goes to a chat in the place of the one in use, or where it is", () => {
+	const desk = focus(opened("abc"), at("b"));
+	const glanced = visit(desk, chat("d"), ULTRAWIDE);
+	assert.deepEqual([drawn(glanced.tree), usedOf(glanced)], ["[a d c]", at("d")]);
+	assert.deepEqual(
+		sizesOf(glanced.tree!, ULTRAWIDE).map(({ area }) => area),
+		sizesOf(desk.tree!, ULTRAWIDE).map(({ area }) => area),
+	);
+	const known = visit(desk, chat("c"), ULTRAWIDE);
+	assert.deepEqual([drawn(known.tree), usedOf(known)], ["[a b c]", at("c")]);
+	assert.equal(drawn(visit(EMPTY, chat("a"), ULTRAWIDE).tree), "a");
+});
+
+it("begins at one chat and ends there, the layout kept", () => {
+	const from = withLayout(opened("abc"), "main", ULTRAWIDE);
+	const fresh = startedFrom(from, chat("x"), ULTRAWIDE);
+	assert.deepEqual([drawn(fresh.tree), fresh.layout, Object.keys(fresh.tiles)], ["x", "main", [at("x")]]);
+	const left = open(fresh, chat("y"), { at: "left", beside: at("x") }, ULTRAWIDE);
+	assert.equal(drawn(left.tree), "[y x]");
+	const only = onlyUsed(focus(from, at("b")), ULTRAWIDE);
+	assert.deepEqual([drawn(only.tree), countOf(only), only.layout], ["b", 1, "main"]);
 });
 
 it("past the most tiles, takes the place of the one in use", () => {
@@ -277,6 +308,7 @@ it("stays whole whatever is done to it, in any order", () => {
 			() => open(desk, tile(), LAYOUT, area),
 			() => open(desk, tile(), { at: edge(), group: paneGroup() }, area),
 			() => open(desk, tile(), { at: "place", pane: pane() }, area),
+			() => visit(desk, tile(), area),
 			() => close(desk, [pane(), pane()], area),
 			() => focus(desk, pane()),
 			() => toFront(desk),
@@ -300,4 +332,24 @@ it("stays whole whatever is done to it, in any order", () => {
 			told,
 		);
 	}
+});
+
+it("knows the band around a chat from the chat", () => {
+	const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom });
+	const tile = box(100, 0, 500, 900);
+	const chat = box(100, 72, 500, 900);
+	const field = box(112, 760, 488, 850);
+	const at = (x: number, y: number) => edgeAt(tile, chat, field, x, y);
+	assert.equal(at(300, 450), undefined);
+	assert.deepEqual([at(110, 450), at(490, 450), at(300, 80), at(300, 890)], ["left", "right", "top", "bottom"]);
+	// Its tabs are above it.
+	assert.equal(at(300, 30), "top");
+	// The message box is the chat's to its very ends, though they lie in the band.
+	assert.deepEqual([at(114, 800), at(486, 800), at(300, 848)], [undefined, undefined, undefined]);
+	// A wide one has no wider band.
+	const wide = box(0, 0, 3000, 1400);
+	assert.deepEqual(
+		[edgeAt(wide, wide, undefined, 150, 700), edgeAt(wide, wide, undefined, 170, 700)],
+		["left", undefined],
+	);
 });

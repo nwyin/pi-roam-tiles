@@ -28,6 +28,12 @@ export const LAYOUT_ICONS: Readonly<Record<Layout, ComponentType>> = {
 	spiral: icon(<path d="M12 4v16M12 12h9M16.5 12v8" />),
 };
 
+/** One tile, by itself. */
+export const OneIcon = icon(null);
+
+/** A tile, and room for another beside it. */
+export const SplitIcon = icon(<path d="M12 4v16M16.5 9.5v5M14 12h5" />);
+
 export const TilesIcon = LAYOUT_ICONS.main;
 
 /** The kind's own icon, marked: the sidebar's tree leaves its row out (`tiles.module.css`). */

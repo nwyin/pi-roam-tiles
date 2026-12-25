@@ -3,7 +3,7 @@
 
 import { AddIcon, ChatBubbleIcon, type Command, OpenInFullIcon } from "@earendil-works/pi-roam/v1/web";
 import type { PaneDirection } from "@earendil-works/pi-roam/v1/web/layout";
-import { TilesIcon } from "./icons.tsx";
+import { OneIcon, TilesIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
 import { tilesPlugin } from "./plugin.ts";
 
@@ -16,11 +16,12 @@ const tileCommand = (short: string, title: Text, key: string, icon?: Command["ic
 	...(icon === undefined ? {} : { icon }),
 });
 
-export const OpenTiles = tileCommand("open", "openTiles", "t", TilesIcon);
+export const ShowTiles = tileCommand("show", "showTiles", "t", TilesIcon);
 export const AddTile = tileCommand("add", "add", "a", AddIcon);
 export const NewChatTile = tileCommand("new-chat", "newChat", "enter", ChatBubbleIcon);
 export const SavedTiles = tileCommand("saved", "saved", "s");
 export const FullTile = tileCommand("full", "full", "f", OpenInFullIcon);
+export const OnlyTile = tileCommand("only", "only", "o", OneIcon);
 export const NextLayout = tileCommand("next-layout", "nextLayout", "space");
 export const FlipLayout = tileCommand("flip", "flip", "/");
 export const ToFront = tileCommand("to-front", "toFront", "m");
@@ -32,11 +33,12 @@ export const Swap: Readonly<Record<PaneDirection, Command>> = {
 };
 
 export const COMMANDS = [
-	OpenTiles,
+	ShowTiles,
 	AddTile,
 	NewChatTile,
 	SavedTiles,
 	FullTile,
+	OnlyTile,
 	NextLayout,
 	FlipLayout,
 	ToFront,

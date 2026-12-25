@@ -1,50 +1,34 @@
-// The tiles: Pi Roam's own pane grid over the person's desk, a bar above it, and the ways a chat gets in: the bar's
-// "+", a click on the sidebar, a drop. The grid keeps a tile mounted wherever it moves, so laying out anew costs a
+// The tiles: Pi Roam's own pane grid over the person's desk, where a chat alone would show. The grid keeps a tile mounted wherever it moves, so laying out anew costs a
 // chat nothing.
-import { Button, EmptyState } from "@earendil-works/elanor-react";
-import { PI_WORKSPACE, type SessionId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { EmptyState } from "@earendil-works/elanor-react";
+import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
-	AddIcon,
-	ChatBubbleIcon,
 	ErrorLine,
 	slotOf,
 	type ThingViewProps,
-	useCommand,
 	useHost,
-	useLocate,
 	useMessages,
 	useNarrowViewport,
 	usePageSlot,
 } from "@earendil-works/pi-roam/v1/web";
-import { useOpenCommandMenu } from "@earendil-works/pi-roam/v1/web/commands";
 import { type Pane, type PaneId, PaneLayout } from "@earendil-works/pi-roam/v1/web/layout";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { AddPage, SavedPage } from "./add-page.tsx";
 import { AskingChats } from "./asking.tsx";
 import { Boundary, TileBoundary } from "./boundary.tsx";
 import { CloseGone } from "./close-gone.tsx";
-import { AddTile, FlipLayout, FullTile, NewChatTile, NextLayout, SavedTiles, Swap, ToFront } from "./commands.ts";
 import {
 	atPiece,
 	close,
 	type Desk,
 	edit,
-	flip,
 	focus,
-	isFull,
-	nextLayout,
 	open,
 	paneOf,
 	refit,
 	seenFrom,
-	swap,
 	type Tile,
-	toFront,
-	toggleFull,
 	usedOf,
 	type Where,
-	withLayout,
 } from "./desk.ts";
 import { AreaSlot, DeskSlot, SavedRefusedSlot } from "./desk-slot.ts";
 import { DropOnTiles } from "./drop.tsx";
@@ -52,24 +36,23 @@ import { useFocusOfThePerson } from "./focus-guard.ts";
 import type { Area } from "./layouts.ts";
 import { messages } from "./messages.ts";
 import type { TilesKind } from "./own.ts";
-import { SidebarOpens } from "./sidebar.tsx";
 import { type TileActions, TileContent } from "./tile-content.tsx";
 import { iconOf, NoName, TileName, useNamesOfTiles } from "./tile-names.tsx";
 import styles from "./tiles.module.css";
-import { TilesBar } from "./tiles-bar.tsx";
 
+const _INFO = ["info"] as const;
 const LAYOUT: Where = { at: "layout" };
 const NO_TILES: readonly [PaneId, Tile][] = [];
 
-type ScreenProps = ThingViewProps<typeof TilesKind, readonly ["ready"]>;
+type ScreenProps = ThingViewProps<typeof TilesKind, readonly []>;
 
-export const TilesScreen = (props: ScreenProps) => (
+export const TilesScreen = (_: ScreenProps) => (
 	<AskingChats>
-		<Screen {...props} />
+		<Screen />
 	</AskingChats>
 );
 
-function Screen({ thing }: ScreenProps) {
+function Screen() {
 	const { t } = useMessages(messages);
 	const narrow = useNarrowViewport();
 	const host = useHost();
@@ -123,33 +106,6 @@ function Screen({ thing }: ScreenProps) {
 		(pane: PaneId, workspace: WorkspaceId) => change((now) => seenFrom(now, pane, workspace)),
 		[change],
 	);
-	const place = usePlaceOf(used === undefined ? undefined : desk.tiles[used]);
-	const newChat = () => openTile({ kind: "new", place });
-	const openMenu = useOpenCommandMenu();
-	const usedSession = sessionOfTile(used === undefined ? undefined : desk.tiles[used]);
-	const add = () =>
-		openMenu?.({
-			title: t("add"),
-			page: <AddPage newChat={newChat} open={openTile} place={place} session={usedSession} self={thing} />,
-		});
-	const saved = () => openMenu?.({ title: t("saved"), page: <SavedPage /> });
-
-	const many = desk.tree?.kind === "split";
-	useCommand(AddTile, openMenu === undefined ? undefined : add);
-	useCommand(NewChatTile, newChat);
-	useCommand(SavedTiles, openMenu === undefined ? undefined : saved);
-	useCommand(FullTile, many ? () => change(toggleFull) : undefined);
-	useCommand(
-		NextLayout,
-		many ? () => change((now, room) => withLayout(now, nextLayout(now.layout), room)) : undefined,
-	);
-	useCommand(FlipLayout, many ? () => change(flip) : undefined);
-	useCommand(ToFront, many ? () => change(toFront) : undefined);
-	useCommand(Swap.left, many ? () => change((now) => swap(now, "left")) : undefined);
-	useCommand(Swap.right, many ? () => change((now) => swap(now, "right")) : undefined);
-	useCommand(Swap.up, many ? () => change((now) => swap(now, "up")) : undefined);
-	useCommand(Swap.down, many ? () => change((now) => swap(now, "down")) : undefined);
-
 	const [names, report] = useNamesOfTiles();
 	const tiles = useMemo(
 		// The keys are the desk's own pane ids.
@@ -191,20 +147,6 @@ function Screen({ thing }: ScreenProps) {
 					<CloseGone close={closePanes} pane={pane} seeFrom={seeFrom} tile={tile} />
 				</Boundary>
 			))}
-			{narrow ? null : <SidebarOpens open={openTile} self={thing} />}
-			<TilesBar
-				add={openMenu === undefined ? undefined : add}
-				flip={() => change(flip)}
-				flipped={desk.flipped}
-				full={isFull(desk)}
-				layout={desk.layout}
-				many={many}
-				narrow={narrow}
-				newChat={newChat}
-				pick={(layout) => change((now, room) => withLayout(now, layout, room))}
-				saved={openMenu === undefined ? undefined : saved}
-				toggleFull={() => change(toggleFull)}
-			/>
 			{savedRefused ? <ErrorLine text={t("savedRefused")} /> : null}
 			<DropOnTiles className={styles.desk} open={openTile} root={root} {...focusGuard}>
 				{desk.tree === null ? (
@@ -214,20 +156,11 @@ function Screen({ thing }: ScreenProps) {
 								<EmptyState.Title level={2}>{t("emptyTitle")}</EmptyState.Title>
 								<EmptyState.Description>{t("emptyText")}</EmptyState.Description>
 							</EmptyState.Copy>
-							<EmptyState.Actions>
-								{openMenu === undefined ? null : (
-									<Button iconStart={<AddIcon />} onClick={add}>
-										{t("add")}
-									</Button>
-								)}
-								<Button hierarchy="secondary" iconStart={<ChatBubbleIcon />} onClick={newChat}>
-									{t("newChat")}
-								</Button>
-							</EmptyState.Actions>
 						</EmptyState.Body>
 					</EmptyState.Root>
 				) : (
 					<PaneLayout
+						extendIntoTitleBar
 						focused={used}
 						onChange={(what) => change((now, room) => edit(now, what, room))}
 						onClose={closePanes}
@@ -238,28 +171,6 @@ function Screen({ thing }: ScreenProps) {
 				)}
 			</DropOnTiles>
 		</div>
-	);
-}
-
-const sessionOfTile = (tile: Tile | undefined): SessionId | undefined =>
-	tile?.kind === "session" || tile?.kind === "part" ? tile.session : undefined;
-
-/** Where a new chat beside `tile` starts: in its project. */
-function usePlaceOf(tile: Tile | undefined): WorkspaceId {
-	const at =
-		tile === undefined
-			? undefined
-			: tile.kind === "new"
-				? tile.place
-				: tile.kind === "thing"
-					? tile.workspace
-					: (tile.session as unknown as WorkspaceId);
-	const located = useLocate(at === undefined ? undefined : { kind: "workspace", workspace: at });
-	// As it says, so that another new chat there finds this one.
-	if (tile?.kind === "new") return tile.place;
-	if (located.kind !== "ready") return PI_WORKSPACE;
-	return (
-		located.path.findLast(({ kind, present }) => present && kind !== SessionWorkspace.name)?.workspace ?? PI_WORKSPACE
 	);
 }
 

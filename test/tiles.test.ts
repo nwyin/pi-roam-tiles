@@ -123,7 +123,7 @@ async function onTiles(
 		await page.open("/?app=pi.coding.app");
 		if (viewport !== PHONE) {
 			const projects = `[...document.querySelectorAll('[role="tab"]')].find((one) => one.textContent === "Projects")`;
-			await b.wait(`document.querySelector("[data-tiles-open]") !== null`);
+			await b.wait(`document.querySelector("[data-coding-row], [data-coding-fold]") !== null`);
 			await b.evaluate(`${projects}?.click()`);
 			await b.wait(`document.querySelector('[data-coding-fold="${project}"]') !== null`);
 			await b.evaluate(`document.querySelector('[data-coding-fold="${project}"][aria-expanded="false"]')?.click()`);
@@ -177,12 +177,18 @@ const SHIFT = 8;
 const rowOf = (id: WorkspaceId | undefined) => `[data-coding-row="${id}"]`;
 const names = (b: Browser, wanted: string) => b.wait(`${NAMES} === "${wanted}"`);
 
-const BAR = (label: string) => `[data-tiles-bar] [aria-label="${label}"]`;
+const BAR = (label: string) => `[data-tiles-controls] [aria-label="${label}"]`;
+const ADD = "Open another beside…";
+const SAVED = "Saved tiles…";
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Picks what `title` is part of in the menu behind `button`, found by typing `query`. */
 async function pick(b: Browser, button: string, query: string, title: string, seen = async () => {}) {
-	await b.click(BAR(button));
+	if (button === SAVED) {
+		await b.click("[data-tiles-layouts]");
+		await b.wait(`document.querySelector("[data-tiles-saved]") !== null`);
+		await b.click("[data-tiles-saved]");
+	} else await b.click(BAR(button));
 	await b.wait(`document.activeElement.matches('input[role="combobox"], [role="dialog"] input')`);
 	await b.call("Input.insertText", { text: query });
 	const found = `[...document.querySelectorAll('[role="option"]')].find((one) => one.textContent.includes("${title}"))`;
@@ -190,6 +196,15 @@ async function pick(b: Browser, button: string, query: string, title: string, se
 	await seen();
 	await b.evaluate(`${found}.click()`);
 	await b.wait(`document.querySelector('[role="option"]') === null`);
+}
+
+const newBeside = (b: Browser) => pick(b, ADD, "New chat", "New chat beside");
+
+async function layOut(b: Browser, layout: string) {
+	await b.click("[data-tiles-layouts]");
+	await b.wait(`document.querySelector('[data-tiles-layout="${layout}"]') !== null`);
+	await b.click(`[data-tiles-layout="${layout}"]`);
+	await b.wait(`document.querySelector("[data-tiles=${layout}]") !== null`);
 }
 
 const here = (b: Browser) => b.evaluate<string>("location.pathname + location.search");
@@ -202,11 +217,30 @@ const loadsLate = (b: Browser, id: WorkspaceId | undefined) =>
 		`{ const field = document.createElement("textarea"); document.querySelector('[data-tile="${id}"]').append(field); field.focus(); field.remove(); }`,
 	);
 
+/** Alt+click: opens a row of the sidebar beside what shows. */
+async function beside(b: Browser, row: string) {
+	const { x, y, width, height } = await b.box(row);
+	for (const type of ["mouseMoved", "mousePressed", "mouseReleased"])
+		await b.call("Input.dispatchMouseEvent", {
+			type,
+			x: x + Math.min(width / 2, 60),
+			y: y + height / 2,
+			button: type === "mouseMoved" ? "none" : "left",
+			clickCount: type === "mouseMoved" ? 0 : 1,
+			modifiers: ALT,
+		});
+}
+
+const alone = (b: Browser, id: WorkspaceId | undefined) =>
+	b.wait(
+		`document.querySelector("[data-tiles]") === null && document.querySelector('[data-coding-session="${id}"]') !== null`,
+	);
+
 async function threeOpen(b: Browser, ids: Readonly<Record<string, WorkspaceId>>) {
-	await b.click("[data-tiles-open]");
-	await b.wait(`document.querySelector("[data-tiles]") !== null`);
-	for (const name of ["Alpha", "Beta", "Gamma"]) {
-		await b.click(rowOf(ids[name]));
+	await b.click(rowOf(ids.Alpha));
+	await alone(b, ids.Alpha);
+	for (const name of ["Beta", "Gamma"]) {
+		await beside(b, rowOf(ids[name]));
 		await b.wait(`${NAMES}.includes("${name}")`);
 	}
 	await names(b, "Alpha,Beta,Gamma");
@@ -219,9 +253,6 @@ async function threeOpen(b: Browser, ids: Readonly<Record<string, WorkspaceId>>)
 
 it("shows three chats side by side, each answering for itself", { skip: BROWSER_SKIP }, async () => {
 	await onTiles(ULTRAWIDE, async ({ b, ids, tiles, shot, open }) => {
-		await b.click("[data-tiles-open]");
-		await b.wait(`document.querySelector("[data-tiles]") !== null`);
-		await shot("empty");
 		await threeOpen(b, ids);
 		const [first, second, third] = await tiles();
 		assert.deepEqual([first!.top, second!.top], [third!.top, third!.top]);
@@ -266,14 +297,12 @@ it("lays them out by button and key, swaps, fills, closes", { skip: BROWSER_SKIP
 			await key(";", "Semicolon", CTRL);
 			await key(name, code, modifiers);
 		};
-		await b.click('[data-tiles-layout="main"]');
-		await b.wait(`document.querySelector("[data-tiles=main]") !== null`);
+		await layOut(b, "main");
 		const main = await tiles();
 		assert.equal(main[1]!.left, main[2]!.left);
 		assert.ok(main[0]!.width > main[1]!.width);
 		await shot("main");
-		await b.click('[data-tiles-layout="columns"]');
-		await b.wait(`document.querySelector("[data-tiles=columns]") !== null`);
+		await layOut(b, "columns");
 		await chord("ArrowLeft", "ArrowLeft", ALT);
 		await names(b, "Alpha,Gamma,Beta");
 		await chord("m", "KeyM");
@@ -294,35 +323,75 @@ it("lays them out by button and key, swaps, fills, closes", { skip: BROWSER_SKIP
 	});
 });
 
-it("takes a chat dragged from the sidebar beside a tile, or in its place", { skip: BROWSER_SKIP }, async () => {
+const drops = (edge: string) => `document.querySelector('[data-tiles-drop="${edge}"]') !== null`;
+const MENTIONS = `document.querySelector("[data-attach-drop-scrim][data-shown]") !== null`;
+const NO_SIGN = `document.querySelector("[data-tiles-drop], [data-attach-drop-scrim][data-shown]") === null`;
+
+/** Drags a row of the sidebar to a point, resting there until `sign` alone says what a drop does, and drops it. */
+async function dragRow(
+	b: Browser,
+	id: WorkspaceId | undefined,
+	{ x, y }: { readonly x: number; readonly y: number },
+	sign: string,
+	seen = async () => {},
+) {
+	await b.drag(`${rowOf(id)} [data-coding-row-name]`, x, y, async () => {
+		// The browser tells the page of a drag's last move with the next one.
+		for (const by of [1, 0, 1, 0])
+			await b.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: x + by, y, button: "left", buttons: 1 });
+		await b.wait(sign);
+		await b.wait(`(${MENTIONS}) !== (document.querySelector("[data-tiles-drop]") !== null)`);
+		await seen();
+	});
+	await b.wait(NO_SIGN);
+}
+
+const mentioned = (b: Browser, inside: string, name: string, times: number) =>
+	b.wait(`document.querySelector('${inside} [data-message]').textContent.split("${name}").length - 1 === ${times}`);
+
+it("opens a chat dragged to the band around a tile, and mentions it in the chat", { skip: BROWSER_SKIP }, async () => {
 	await onTiles(ULTRAWIDE, async ({ b, ids, tiles, shot }) => {
 		await threeOpen(b, ids);
-		const [, beta] = await tiles();
-		const name = `${rowOf(ids.Delta)} [data-coding-row-name]`;
-		await b.drag(name, beta!.left + 40, 600, async () => {
-			// The browser tells the page of a drag's last move with the next one.
-			for (const x of [41, 40])
-				await b.call("Input.dispatchMouseEvent", {
-					type: "mouseMoved",
-					x: beta!.left + x,
-					y: 600,
-					button: "left",
-					buttons: 1,
-				});
-			await b.wait(`document.querySelector('[data-tiles-drop="left"]') !== null`);
-			await shot("drop");
-		});
+		await pause(500);
+		const box = async (id: WorkspaceId | undefined) => b.box(`[data-tile="${id}"]`);
+		const beta = await box(ids.Beta);
+		const field = await b.box(`[data-tile="${ids.Beta}"] [data-composer-field]`);
+		const middle = beta.x + beta.width / 2;
+		// In the conversation, and all over the message box: a mention, and every tile stays.
+		const inside = [
+			{ x: middle, y: 600 },
+			{ x: beta.x + 200, y: 600 },
+			{ x: middle, y: beta.y + 300 },
+			{ x: field.x + 8, y: field.y + 8 },
+			{ x: field.x + field.width - 8, y: field.y + field.height - 8 },
+		];
+		for (const [at, point] of inside.entries()) {
+			await dragRow(b, ids.Delta, point, MENTIONS, async () => void (at === 0 && (await shot("mention"))));
+			await mentioned(b, `[data-tile="${ids.Beta}"]`, "Delta", at + 1);
+			assert.equal(await b.evaluate(NAMES), "Alpha,Beta,Gamma");
+		}
+		// Around it: on that side.
+		await dragRow(b, ids.Delta, { x: beta.x + 40, y: 600 }, drops("left"), async () => void (await shot("drop")));
 		await names(b, "Alpha,Delta,Beta,Gamma");
-		const gamma = (await tiles())[3]!;
-		await b.drag(`${rowOf(ids.Delta)} [data-coding-row-name]`, gamma.left + gamma.width / 2, 600);
-		await names(b, "Alpha,Beta,Delta");
-		// On a message it is the mention it always was.
-		const field = await b.box(`[data-tile="${ids.Alpha}"] [data-message]`);
-		await b.drag(`${rowOf(ids.Gamma)} [data-coding-row-name]`, field.x + field.width / 2, field.y + field.height / 2);
-		await b.wait(`${FIELDS}[0].textContent.includes("Gamma")`);
-		await shot("dropped");
-		assert.equal(await b.evaluate(NAMES), "Alpha,Beta,Delta");
-		assert.equal(await b.evaluate(`document.querySelector("[data-tiles-drop]")`), null);
+		const gamma = await box(ids.Gamma);
+		await dragRow(b, ids.Delta, { x: gamma.x + gamma.width - 40, y: 600 }, drops("right"));
+		await names(b, "Alpha,Beta,Gamma,Delta");
+		const alpha = await box(ids.Alpha);
+		await dragRow(b, ids.Delta, { x: alpha.x + alpha.width / 2, y: alpha.y + alpha.height - 12 }, drops("bottom"));
+		await names(b, "Alpha,Delta,Beta,Gamma");
+		const [first, second] = await tiles();
+		assert.ok(second!.left === first!.left && second!.top > first!.top, "below it");
+	});
+});
+
+it("puts what is dropped in the middle of a document in its place", { skip: BROWSER_SKIP }, async () => {
+	await onTiles(ULTRAWIDE, async ({ b, ids }) => {
+		await threeOpen(b, ids);
+		await beside(b, `[data-coding-thing="${ids.plan}"]`);
+		await names(b, "Alpha,Beta,Gamma,Plan");
+		const plan = await b.box(`[data-tile="${ids.plan}"]`);
+		await dragRow(b, ids.Delta, { x: plan.x + plan.width / 2, y: plan.y + plan.height / 2 }, drops("place"));
+		await names(b, "Alpha,Beta,Gamma,Delta");
 	});
 });
 
@@ -331,23 +400,21 @@ it("adds a chat's diff, a new chat and a saved set from the command menu", { ski
 		await threeOpen(b, ids);
 		const choose = (button: string, query: string, title: string) =>
 			pick(b, button, query, title, async () => void (await shot(`menu-${query}`)));
-		await choose("Saved tiles…", "three", "Save these tiles as");
-		await choose("Add a tile…", "Changes", "Changes");
+		await choose(SAVED, "three", "Save these tiles as");
+		await choose(ADD, "Changes", "Changes");
 		await names(b, "Alpha,Beta,Gamma,Changes · Gamma");
 		// What is at the top of the Pi is listed from any project.
-		await choose("Add a tile…", "Roadmap", "Roadmap");
+		await choose(ADD, "Roadmap", "Roadmap");
 		await names(b, "Alpha,Beta,Gamma,Changes · Gamma,Roadmap");
 		await b.click(`[data-pane-close="thing:${ids.roadmap}"]`);
 		await names(b, "Alpha,Beta,Gamma,Changes · Gamma");
-		await choose("Add a tile…", "Terminals", "Terminals");
+		await choose(ADD, "Terminals", "Terminals");
 		await names(b, "Alpha,Beta,Gamma,Changes · Gamma,Terminals · Gamma");
 		await shot("parts");
-		await choose("Saved tiles…", "three", "three");
+		await choose(SAVED, "three", "three");
 		await names(b, "Alpha,Beta,Gamma");
 
-		await b.evaluate(
-			`[...document.querySelectorAll("[data-tiles-bar] button")].find((one) => one.getAttribute("aria-label") === "New chat in a tile").click()`,
-		);
+		await newBeside(b);
 		await names(b, "Alpha,Beta,Gamma,New chat");
 		await b.wait(`document.querySelector('[data-tile="new"] [data-message]') !== null`);
 		await shot("new-chat");
@@ -363,7 +430,7 @@ it("holds a document and a widget between the chats", { skip: BROWSER_SKIP }, as
 		await threeOpen(b, ids);
 		for (const id of [ids.plan, ids.clock]) {
 			await b.wait(`document.querySelector('[data-coding-thing="${id}"]') !== null`);
-			await b.click(`[data-coding-thing="${id}"]`);
+			await beside(b, `[data-coding-thing="${id}"]`);
 			await b.wait(`document.querySelector('[data-tile="${id}"]') !== null`);
 		}
 		await names(b, "Alpha,Beta,Gamma,Plan,Clock");
@@ -372,7 +439,7 @@ it("holds a document and a widget between the chats", { skip: BROWSER_SKIP }, as
 		await b.evaluate(`document.querySelector('[data-tile="${ids.clock}"] iframe').dataset.mine = "kept"`);
 		await shot("things");
 		// Another tile comes and one goes: the widget's page goes on. (Another layout moves it, and it loads again.)
-		await b.click(rowOf(ids.Delta));
+		await beside(b, rowOf(ids.Delta));
 		await names(b, "Alpha,Beta,Gamma,Plan,Clock,Delta");
 		await b.click(`[data-pane-close="session:${ids.Alpha}"]`);
 		await names(b, "Beta,Gamma,Plan,Clock,Delta");
@@ -419,7 +486,7 @@ it("keeps long chats at their newest message, and the place where someone reads"
 				);
 			};
 			await atEnd("answered");
-			await b.click('[data-tiles-layout="main"]');
+			await layOut(b, "main");
 			await atEnd("another layout");
 			await shot("long");
 			await open(await b.evaluate<string>("location.pathname + location.search"));
@@ -448,39 +515,254 @@ it("keeps long chats at their newest message, and the place where someone reads"
 it("shows one tile at a time on a phone", { skip: BROWSER_SKIP }, async () => {
 	await onTiles(PHONE, async ({ b, ids, shot }) => {
 		const drawer = '[aria-label="Projects and sessions"]';
-		await b.click(drawer);
-		await b.click("[data-tiles-open]");
-		await b.wait(`document.querySelector("[data-tiles]") !== null`);
-		await b.wait(`document.querySelector("[data-coding-drawer]") === null`);
-		for (const name of ["Alpha", "Beta"]) {
-			await b.click('[data-tiles-bar] [aria-label="Add a tile…"]');
-			const found = `[...document.querySelectorAll('[role="option"]')].find((one) => one.textContent.includes("${name}"))`;
-			await b.wait(`${found} !== undefined`);
-			await b.evaluate(`${found}.click()`);
-			await b.wait(`document.querySelector('[data-tile="${ids[name]}"]') !== null`);
-		}
+		const closed = () => b.wait(`document.querySelector("[data-coding-drawer]") === null`);
+		const row = async (name: string) => {
+			await b.click(drawer);
+			await b.wait(`document.querySelector("[data-coding-drawer]") !== null`);
+			await b.wait(`document.querySelector('[data-coding-fold="${ids.project}"]') !== null`);
+			await b.evaluate(
+				`document.querySelector('[data-coding-fold="${ids.project}"][aria-expanded="false"]')?.click()`,
+			);
+			await b.wait(`document.querySelector('${rowOf(ids[name])}') !== null`);
+			await pause(400);
+		};
+		await row("Alpha");
+		await b.click(rowOf(ids.Alpha));
+		await alone(b, ids.Alpha);
+		await closed();
+		await row("Beta");
+		await b.evaluate(
+			`document.querySelector('${rowOf(ids.Beta)}').dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, altKey: true }))`,
+		);
+		await b.wait(`document.querySelector('[data-tiles] [data-tile="${ids.Beta}"]') !== null`);
+		await closed();
 		await b.wait(`document.querySelectorAll("[data-tiles] [data-tile]").length === 1`);
 		await shot("phone");
+		// A chat picked in the drawer takes its place, and the drawer closes.
+		await row("Gamma");
+		await b.click(rowOf(ids.Gamma));
+		await b.wait(`document.querySelector('[data-tiles] [data-tile="${ids.Gamma}"]') !== null`);
+		await closed();
 	});
 });
 
-it("opens a chat alone as ever: from elsewhere, or with Alt", { skip: BROWSER_SKIP }, async () => {
-	await onTiles(ULTRAWIDE, async ({ b, ids }) => {
+const BOXES = `${GROUPS}.map((one) => { const { left, top, width, height } = one.getBoundingClientRect(); return [left, top, width, height].map(Math.round).join(); }).join(" ")`;
+const markOf = (id: WorkspaceId | undefined) =>
+	`getComputedStyle(document.querySelector('${rowOf(id)}'), "::before").content`;
+
+it("goes to a chat in the place of the one in use, and nothing else moves", { skip: BROWSER_SKIP }, async () => {
+	await onTiles(ULTRAWIDE, async ({ b, ids, key, shot }) => {
+		await threeOpen(b, ids);
+		await b.click(`[data-tile="${ids.Beta}"] [data-message]`);
+		await b.wait(`${USED} === "Beta"`);
+		const boxes = await b.evaluate(BOXES);
+		await b.click(rowOf(ids.Delta));
+		await names(b, "Alpha,Delta,Gamma");
+		assert.equal(await b.evaluate(USED), "Delta");
+		assert.equal(await b.evaluate(BOXES), boxes);
+		// One that is open is only gone to.
+		await b.click(rowOf(ids.Gamma));
+		await b.wait(`${USED} === "Gamma"`);
+		assert.equal(await b.evaluate(NAMES), "Alpha,Delta,Gamma");
+		assert.equal(await b.evaluate(BOXES), boxes);
+
+		// The sidebar says which are open, and which is in use.
+		assert.match(await b.evaluate(markOf(ids.Alpha)), /open in a tile/);
+		assert.match(await b.evaluate(markOf(ids.Gamma)), /in use/);
+		assert.equal(await b.evaluate(markOf(ids.Beta)), "none");
+		await shot("marks");
+
+		// Filling the page it is a single chat's view: another one shows as large, open or not.
+		const full = `${GROUPS}.find((one) => one.dataset.zoomed === "")?.querySelector('[data-pane-tab][aria-selected="true"], [data-pane-title]').textContent`;
+		await key(";", "Semicolon", CTRL);
+		await key("f", "KeyF");
+		await b.wait(`${full} === "Gamma"`);
+		await b.click(rowOf(ids.Alpha));
+		await b.wait(`${full} === "Alpha"`);
 		await b.click(rowOf(ids.Beta));
-		await b.wait(`document.querySelector('[data-coding-session="${ids.Beta}"]') !== null`);
-		assert.equal(await b.evaluate(`document.querySelector("[data-tiles]")`), null);
-		await b.evaluate(
-			`document.querySelector('${rowOf(ids.Delta)}').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 300 }))`,
+		await b.wait(`${full} === "Beta"`);
+		await shot("full-other");
+		await b.click(BAR("Show all tiles"));
+		await names(b, "Beta,Delta,Gamma");
+		assert.equal(await b.evaluate(BOXES), boxes);
+	});
+});
+
+it("is Pi Roam's own page while one chat is open", { skip: BROWSER_SKIP }, async () => {
+	await onTiles(ULTRAWIDE, async ({ b, ids, key, open }) => {
+		const chord = async (name: string, code: string) => {
+			await key(";", "Semicolon", CTRL);
+			await key(name, code);
+		};
+		// One after another, as ever; beside itself it is still one.
+		await b.click(rowOf(ids.Alpha));
+		await alone(b, ids.Alpha);
+		await b.click(rowOf(ids.Beta));
+		await alone(b, ids.Beta);
+		await beside(b, rowOf(ids.Beta));
+		await pause(400);
+		await alone(b, ids.Beta);
+		assert.match(await here(b), new RegExp(ids.Beta!));
+
+		// Words not sent yet come along, there and back.
+		await b.click("[data-message]");
+		await b.call("Input.insertText", { text: "half a thought" });
+		await pause(600);
+		await beside(b, rowOf(ids.Gamma));
+		await names(b, "Beta,Gamma");
+		await b.wait(
+			`document.querySelector('[data-tile="${ids.Beta}"] [data-message]')?.innerText === "half a thought"`,
 		);
-		const item = `[...document.querySelectorAll('[role="menuitem"]')].find((one) => one.textContent === "Open in tiles")`;
-		await b.wait(`${item} !== undefined`);
-		await b.evaluate(`${item}.click()`);
-		await names(b, "Delta");
+		await b.click(`[data-pane-close="session:${ids.Gamma}"]`);
+		await alone(b, ids.Beta);
+		await b.wait(`document.querySelector("[data-message]")?.innerText === "half a thought"`);
+		assert.equal(await b.evaluate(markOf(ids.Beta)), "none");
+		// A plain click is one chat's again.
+		await b.click(rowOf(ids.Alpha));
+		await alone(b, ids.Alpha);
+
+		// All but one closed by key.
+		await beside(b, rowOf(ids.Gamma));
+		await beside(b, rowOf(ids.Delta));
+		await names(b, "Alpha,Gamma,Delta");
+		await chord("o", "KeyO");
+		await alone(b, ids.Delta);
+
+		// Gone elsewhere, the tiles are kept: a chat leads back to them, and the key does.
+		await beside(b, rowOf(ids.Gamma));
+		await names(b, "Delta,Gamma");
+		const away = async (to: string) => {
+			await b.click(to);
+			await b.wait(`document.querySelector("[data-tiles]") === null`);
+			await pause(300);
+		};
+		await away("a[data-coding-pi-mark]");
+		await chord("t", "KeyT");
+		await names(b, "Delta,Gamma");
+		await away(rowOf(ids.project));
+		assert.match(await b.evaluate(markOf(ids.Gamma)), /open in a tile/);
+		await b.click(rowOf(ids.Alpha));
+		await names(b, "Delta,Alpha");
+		assert.equal(await b.evaluate(USED), "Alpha");
+
+		// A chat one is led to by a link joins them too; Back shows the page that was there.
+		await away(rowOf(ids.project));
 		await b.evaluate(
-			`document.querySelector('${rowOf(ids.Alpha)}').dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, altKey: true }))`,
+			`{ const link = Object.assign(document.createElement("a"), { href: "/at/w/${ids.Beta}", textContent: "to Beta" }); document.querySelector("[data-coding-browse], [data-coding-rail]").append(link); link.click(); }`,
 		);
-		await b.wait(`document.querySelector('[data-coding-session="${ids.Alpha}"]') !== null`);
-		assert.equal(await b.evaluate(`document.querySelector("[data-tiles]")`), null);
+		await names(b, "Delta,Beta");
+		await open(await here(b));
+		await names(b, "Delta,Beta");
+	});
+});
+
+it("leaves a chat opened in another browser tab alone", { skip: BROWSER_SKIP }, async () => {
+	await onTiles(ULTRAWIDE, async ({ b, ids }) => {
+		await threeOpen(b, ids);
+		// As a Ctrl+click does: without what this tab keeps to itself.
+		await b.evaluate(`void (window.two = window.open("/at/w/${ids.Delta}", "two", "noopener=no"))`);
+		await b.wait(`two.document.querySelector('[data-coding-session="${ids.Delta}"]') !== null`);
+		await b.evaluate(`two.sessionStorage.removeItem("nwyin.tiles.live")`);
+		await b.evaluate("two.location.reload()");
+		await pause(1500);
+		await b.wait(`two.document.querySelector('[data-coding-session="${ids.Delta}"]') !== null`);
+		assert.equal(await b.evaluate(`two.document.querySelector("[data-tiles]")`), null);
+		await b.wait(`two.document.querySelector('${rowOf(ids.Beta)}') !== null`);
+		await b.evaluate(`two.document.querySelector('${rowOf(ids.Beta)}').click()`);
+		await b.wait(`two.document.querySelector('[data-coding-session="${ids.Beta}"]') !== null`);
+		await pause(300);
+		assert.equal(await b.evaluate(`two.document.querySelector("[data-tiles]")`), null);
+		assert.equal(await b.evaluate(NAMES), "Alpha,Beta,Gamma");
+		await b.evaluate("two.close()");
+	});
+});
+
+it("goes Back to the chat that was there", { skip: BROWSER_SKIP }, async () => {
+	await onTiles(ULTRAWIDE, async ({ b, ids }) => {
+		await b.click(rowOf(ids.Alpha));
+		await alone(b, ids.Alpha);
+		await b.click(rowOf(ids.Beta));
+		await alone(b, ids.Beta);
+		await beside(b, rowOf(ids.Gamma));
+		await names(b, "Beta,Gamma");
+		await b.evaluate("history.back()");
+		await alone(b, ids.Beta);
+		await pause(400);
+		await alone(b, ids.Beta);
+		await b.evaluate("history.back()");
+		await alone(b, ids.Alpha);
+		await b.evaluate("history.go(2)");
+		await names(b, "Beta,Gamma");
+	});
+});
+
+it("starts new chats beside, or in the place of the one in use", { skip: BROWSER_SKIP }, async () => {
+	await onTiles(ULTRAWIDE, async ({ b, ids, shot }) => {
+		await b.click(rowOf(ids.Alpha));
+		await alone(b, ids.Alpha);
+		// Alt+click on New.
+		await beside(b, "[data-coding-new]");
+		await names(b, "Alpha,New chat");
+		assert.equal(
+			await b.evaluate(`document.querySelector('[data-tile="new"]').textContent.includes("Webshop")`),
+			true,
+		);
+		// The sidebar's saved tiles: there once some are, and a press shows them.
+		await b.click(rowOf(ids.Beta));
+		await names(b, "Alpha,Beta");
+		assert.equal(await b.evaluate(`document.querySelector("[data-tiles-saved-list]")`), null);
+		await pick(b, SAVED, "pair", "Save these tiles as");
+		await b.wait(`document.querySelector('[data-tiles-saved-set="pair"]') !== null`);
+		await shot("saved");
+		await b.click(`[data-pane-close="session:${ids.Alpha}"]`);
+		await alone(b, ids.Beta);
+		await b.click('[data-tiles-saved-set="pair"]');
+		await names(b, "Alpha,Beta");
+	});
+});
+
+it("opens a chat dragged to the band around one alone, and mentions it inside", { skip: BROWSER_SKIP }, async () => {
+	await onTiles({ ...DESKTOP, width: 1280, height: 800 }, async ({ b, ids, shot }) => {
+		await b.click(rowOf(ids.Alpha));
+		await alone(b, ids.Alpha);
+		await b.wait(`document.querySelector("[data-composer-field]") !== null`);
+		await pause(500);
+		const frame = `[data-coding-session="${ids.Alpha}"]`;
+		const chat = await b.box(frame);
+		const field = await b.box("[data-composer-field]");
+		const middle = { x: chat.x + chat.width / 2, y: chat.y + chat.height / 2 };
+		const inside = [middle, { ...middle, x: chat.x + 180 }, { x: field.x + 6, y: field.y + 6 }];
+		for (const [at, point] of inside.entries()) {
+			await dragRow(b, ids.Gamma, point, MENTIONS, async () => void (at === 0 && (await shot("mention-alone"))));
+			await mentioned(b, frame, "Gamma", at + 1);
+			await alone(b, ids.Alpha);
+		}
+		for (const [edge, x, order] of [
+			["left", chat.x + 40, "Beta,Alpha"],
+			["right", chat.x + chat.width - 40, "Alpha,Beta"],
+		] as const) {
+			await dragRow(b, ids.Beta, { ...middle, x }, drops(edge), async () => void (await shot(`drop-${edge}`)));
+			await names(b, order);
+			await b.click(`[data-pane-close="session:${ids.Beta}"]`);
+			await alone(b, ids.Alpha);
+			await b.wait(`document.querySelector("[data-composer-field]") !== null`);
+		}
+	});
+});
+
+it("fits a collapsed sidebar and a narrow window", { skip: BROWSER_SKIP }, async () => {
+	await onTiles({ ...DESKTOP, width: 1280, height: 800 }, async ({ b, ids, shot }) => {
+		await threeOpen(b, ids);
+		await pause(400);
+		await shot("laptop");
+		await b.click("[data-coding-rail-collapse]");
+		await b.wait(`document.querySelector("[data-coding-compact-top]") !== null`);
+		await pause(400);
+		await shot("collapsed");
+		const covered = await b.evaluate<boolean>(
+			`(() => { const boxes = [...document.querySelectorAll("[data-tiles-controls] button, [data-pane-tab]")].filter((one) => one.checkVisibility()).map((one) => one.getBoundingClientRect()); return boxes.some((a, i) => boxes.some((z, j) => i < j && a.left < z.right - 1 && z.left < a.right - 1 && a.top < z.bottom - 1 && z.top < a.bottom - 1)); })()`,
+		);
+		assert.equal(covered, false, "no control lies over a tab");
 	});
 });
 
@@ -488,7 +770,7 @@ it("keeps the keyboard where it was over a reload, in any tile", { skip: BROWSER
 	await onTiles(ULTRAWIDE, async ({ b, ids, open }) => {
 		await threeOpen(b, ids);
 		// A tile without a message field is in use: every chat's field takes the focus as it loads.
-		await b.click(`[data-coding-thing="${ids.plan}"]`);
+		await beside(b, `[data-coding-thing="${ids.plan}"]`);
 		await names(b, "Alpha,Beta,Gamma,Plan");
 		const address = await here(b);
 		for (let load = 0; load < 3; load++) {
@@ -504,7 +786,7 @@ it("keeps the keyboard where it was over a reload, in any tile", { skip: BROWSER
 it("follows Tab, a jump of a screen reader and a press inside a widget", { skip: BROWSER_SKIP }, async () => {
 	await onTiles(ULTRAWIDE, async ({ b, ids, key }) => {
 		await threeOpen(b, ids);
-		await b.click(`[data-coding-thing="${ids.clock}"]`);
+		await beside(b, `[data-coding-thing="${ids.clock}"]`);
 		await b.wait(`document.querySelector('[data-tile="${ids.clock}"] iframe') !== null`);
 		await b.click(`[data-tile="${ids.Alpha}"] [data-message]`);
 		await b.wait(`${USED} === "Alpha"`);
@@ -552,18 +834,15 @@ it("closes the tab that shows, not the one it was dropped on", { skip: BROWSER_S
 
 it("keeps one unsent chat per project", { skip: BROWSER_SKIP }, async () => {
 	await onTiles(ULTRAWIDE, async ({ b, ids }) => {
-		await b.click("[data-tiles-open]");
-		await b.wait(`document.querySelector("[data-tiles]") !== null`);
 		await b.click(rowOf(ids.Alpha));
-		await names(b, "Alpha");
-		await pause(500);
-		await b.click(BAR("New chat in a tile"));
+		await alone(b, ids.Alpha);
+		await newBeside(b);
 		await names(b, "Alpha,New chat");
 		await b.click('[data-tile="new"] [data-message]');
 		await b.call("Input.insertText", { text: "half a thought" });
-		await b.click(BAR("New chat in a tile"));
+		await newBeside(b);
 		await b.click(rowOf(ids.Alpha));
-		await b.click(BAR("New chat in a tile"));
+		await newBeside(b);
 		await pause(300);
 		assert.equal(await b.evaluate(NAMES), "Alpha,New chat");
 		assert.equal(
@@ -610,10 +889,10 @@ it("goes on beside a view that throws and one that never loads", { skip: BROWSER
 		ULTRAWIDE,
 		async ({ b, ids, open, shot }) => {
 			await threeOpen(b, ids);
-			await pick(b, "Add a tile…", "Throwing", "Throwing view");
+			await pick(b, ADD, "Throwing", "Throwing view");
 			await b.wait(`document.querySelector("[data-tile-failed]") !== null`);
 			await b.click(rowOf(ids.Alpha));
-			await pick(b, "Add a tile…", "Waiting", "Waiting view");
+			await pick(b, ADD, "Waiting", "Waiting view");
 			const all = "Alpha,Beta,Gamma,Throwing view · Gamma,Waiting view · Alpha";
 			await names(b, all);
 			await shot("broken");
@@ -637,21 +916,22 @@ it("goes on beside a view that throws and one that never loads", { skip: BROWSER
 it("shares saved tiles between browser tabs, and says when they weren't stored", { skip: BROWSER_SKIP }, async () => {
 	await onTiles(ULTRAWIDE, async ({ b, ids, tiles, open }) => {
 		await threeOpen(b, ids);
-		const save = (name: string) => pick(b, "Saved tiles…", name, "Save these tiles as");
+		const save = (name: string) => pick(b, SAVED, name, "Save these tiles as");
 		const stored = (slot: string) =>
 			`JSON.parse(Object.entries(localStorage).find(([key]) => key.includes("nwyin.tiles.${slot}"))[1]).value`;
 		const saved = `${stored("saved")}.map((one) => one.name).join()`;
 		await save("first");
 		await b.evaluate(`void (window.two = window.open(location.href, "two"))`);
 		await b.wait(`two.document.querySelectorAll("[data-tiles] [data-message]").length === 3`);
-		await b.click(rowOf(ids.Delta));
+		await beside(b, rowOf(ids.Delta));
 		await names(b, "Alpha,Beta,Gamma,Delta");
 		await save("later");
 		// The other tab forgets one: it knows of the newer one, and leaves it.
-		await b.evaluate(`two.document.querySelector('${BAR("Saved tiles…")}').click()`);
-		const options = `[...two.document.querySelectorAll('[role="option"]')]`;
-		await b.wait(`${options}.filter((one) => one.textContent.startsWith("later")).length === 2`);
-		await b.evaluate(`${options}.findLast((one) => one.textContent === "first").click()`);
+		await b.evaluate(`two.document.querySelector("[data-tiles-saved-list] button").click()`);
+		const forget = `[...two.document.querySelectorAll('[role="menuitem"]')].find((one) => one.textContent === "Forget")`;
+		await b.wait(`${forget} !== undefined`);
+		await b.wait(`two.document.querySelectorAll("[data-tiles-saved-set]").length === 2`);
+		await b.evaluate(`${forget}.click()`);
 		await b.wait(`${saved} === "later"`);
 		// Its window changing size writes nothing over what is open here.
 		await b.evaluate(`two.document.querySelector("[data-tiles]").style.width = "85%"`);
@@ -661,7 +941,7 @@ it("shares saved tiles between browser tabs, and says when they weren't stored",
 
 		await b.size({ ...ULTRAWIDE, width: 1500, height: 1000 });
 		await b.click(`[data-pane-close="session:${ids.Delta}"]`);
-		await pick(b, "Saved tiles…", "later", "later");
+		await pick(b, SAVED, "later", "later");
 		await b.wait(`${GROUPS}.length === 4`);
 		await pause(300);
 		assert.ok(
@@ -694,7 +974,7 @@ it("leads to a session's own documents, and closes what is deleted", { skip: BRO
 		await b.wait(
 			`document.querySelector('[data-tile="${ids.Alpha}"] [data-coding-things]')?.checkVisibility() === true`,
 		);
-		await pick(b, "Add a tile…", "Plan", "Plan");
+		await pick(b, ADD, "Plan", "Plan");
 		await names(b, "Alpha,Beta,Gamma,Plan");
 		await store.removeWorkspace({ workspace: ids.Beta! }, context);
 		await names(b, "Alpha,Gamma,Plan");
@@ -706,30 +986,29 @@ it("leads to a session's own documents, and closes what is deleted", { skip: BRO
 it("closes the chats of an archived project, not what lives above it", { skip: BROWSER_SKIP }, async () => {
 	await onTiles(ULTRAWIDE, async ({ b, ids, store }) => {
 		await threeOpen(b, ids);
-		await pick(b, "Add a tile…", "Plan", "Plan");
+		await pick(b, ADD, "Plan", "Plan");
 		// Listed in the project, as it comes down to it.
-		await pick(b, "Add a tile…", "Roadmap", "Roadmap");
+		await pick(b, ADD, "Roadmap", "Roadmap");
 		await b.click(`[data-pane-tab="session:${ids.Alpha}"]`);
-		await b.click(BAR("New chat in a tile"));
+		await newBeside(b);
 		await names(b, "Alpha,Beta,Gamma,Plan,Roadmap,New chat");
 		await b.click('[data-tile="new"] [data-message]');
 		await b.call("Input.insertText", { text: "half a thought" });
 		const archive = (archived: boolean) =>
 			store.setArchived({ workspace: ids.project!, parent: ids.pi!, archived }, context);
 		await archive(true);
-		await names(b, "Roadmap");
-		await b.wait(`document.querySelector('[data-tile="${ids.roadmap}"]').textContent.includes("Roadmap")`);
-		await pause(500);
-		assert.equal(await b.evaluate(NAMES), "Roadmap");
+		// One is left: its own page.
+		await b.wait(`document.querySelector("[data-tiles]") === null`);
+		await b.wait(`document.querySelector("[data-coding-hosted-view]")?.textContent.includes("Roadmap")`);
 
 		// The unsent words were kept for the project.
 		await archive(false);
 		await b.wait(`document.querySelector('${rowOf(ids.Alpha)}') !== null`);
-		await b.click(rowOf(ids.Alpha));
+		await beside(b, rowOf(ids.Alpha));
 		await names(b, "Roadmap,Alpha");
-		await b.wait(`document.querySelector('${BAR("New chat in a tile")}') !== null`);
+		await b.wait(`document.querySelector('${BAR(ADD)}') !== null`);
 		await pause(500);
-		await b.click(BAR("New chat in a tile"));
+		await newBeside(b);
 		await names(b, "Roadmap,Alpha,New chat");
 		await b.wait(`document.querySelector('[data-tile="new"] [data-message]')?.innerText === "half a thought"`);
 	});
@@ -738,7 +1017,7 @@ it("closes the chats of an archived project, not what lives above it", { skip: B
 it("starts a chat in a tile that stays", { skip: BROWSER_SKIP }, async () => {
 	await onTiles(ULTRAWIDE, async ({ b, ids }) => {
 		await threeOpen(b, ids);
-		await b.click(BAR("New chat in a tile"));
+		await newBeside(b);
 		await names(b, "Alpha,Beta,Gamma,New chat");
 		await b.click('[data-tile="new"] [data-message]');
 		await b.call("Input.insertText", { text: "hello" });
@@ -768,8 +1047,8 @@ it("keeps the tiles when the sign-in ends", { skip: BROWSER_SKIP }, async () => 
 it("closes a chat's tiles once it is archived, here or elsewhere", { skip: BROWSER_SKIP }, async () => {
 	await onTiles(ULTRAWIDE, async ({ b, ids, store, open }) => {
 		await threeOpen(b, ids);
-		await pick(b, "Saved tiles…", "three", "Save these tiles as");
-		await pick(b, "Add a tile…", "Changes", "Changes");
+		await pick(b, SAVED, "three", "Save these tiles as");
+		await pick(b, ADD, "Changes", "Changes");
 		await names(b, "Alpha,Beta,Gamma,Changes · Gamma");
 		await b.click(`[data-tile="${ids.Alpha}"] [data-message]`);
 		await b.call("Input.insertText", { text: "half a" });
@@ -788,31 +1067,28 @@ it("closes a chat's tiles once it is archived, here or elsewhere", { skip: BROWS
 			"half a",
 		);
 
-		// By an agent, or on another device; and while the tiles are away.
+		// By an agent, or on another device: one is left, on its own page with its words.
 		const archive = (name: string, archived: boolean) =>
 			store.setArchived({ workspace: ids[name]!, parent: ids.project!, archived }, context);
 		await archive("Beta", true);
-		await names(b, "Alpha");
-		await b.click(rowOf(ids.Delta));
+		await alone(b, ids.Alpha);
+		await b.wait(`document.querySelector("[data-message]")?.textContent === "half a"`);
+
+		// While the tiles are away.
+		await beside(b, rowOf(ids.Delta));
 		await names(b, "Alpha,Delta");
 		const tiles = await here(b);
 		await open("/?app=pi.coding.app");
-		await b.wait(`document.querySelector("[data-tiles]") === null`);
+		await b.wait(`document.querySelector("[data-coding-start-composer]") !== null`);
 		await archive("Delta", true);
 		await open(tiles);
-		await names(b, "Alpha");
+		await alone(b, ids.Alpha);
 
 		// One brought back stays closed until it is opened; a saved set has it again.
 		await archive("Beta", false);
 		await b.wait(`document.querySelector('${rowOf(ids.Beta)}') !== null`);
-		assert.equal(await b.evaluate(NAMES), "Alpha");
-		await b.click(rowOf(ids.Beta));
+		await b.click('[data-tiles-saved-set="three"]');
 		await names(b, "Alpha,Beta");
-		await pick(b, "Saved tiles…", "three", "three");
-		await names(b, "Alpha,Beta");
-		await archive("Alpha", true);
-		await archive("Beta", true);
-		await b.wait(`document.querySelector("[data-tiles]").textContent.includes("Several chats at once")`);
 	});
 });
 
@@ -836,7 +1112,10 @@ it("opens another plugin's rows as tiles, and leaves clicks for a new tab alone"
 		assert.equal(await b.evaluate("window.reached"), 3);
 		assert.equal(await b.evaluate(NAMES), "Alpha,Beta,Gamma");
 		await click("");
-		await names(b, "Alpha,Beta,Gamma,Delta");
+		await names(b, "Alpha,Beta,Delta");
+		await b.evaluate(`document.getElementById("row").dataset.codingRow = "${ids.Gamma}"`);
+		await click("altKey: true");
+		await names(b, "Alpha,Beta,Delta,Gamma");
 		assert.equal(await b.evaluate("window.reached"), 3);
 	});
 });

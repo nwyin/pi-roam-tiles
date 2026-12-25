@@ -83,6 +83,7 @@ export function paneOf(tile: Tile): PaneId {
 export type Where =
 	| { readonly at: "layout" }
 	| { readonly at: PaneEdge; readonly group: PaneGroupId }
+	| { readonly at: PaneEdge; readonly beside: PaneId }
 	| { readonly at: "place"; readonly pane: PaneId };
 
 /** `desk` with `tile` open and in use; one open already is only gone to, or moved where a drop says. */
@@ -103,19 +104,47 @@ export function open(desk: Desk, tile: Tile, where: Where, area: Area): Desk {
 		return focus(kept ? placed : laidOut(placed, area), pane);
 	}
 	if (target.at !== "layout") {
-		const next = splitOff(tree, pane, target.group, target.at);
-		return focus(shaped({ ...desk, tree: next, tiles }, area), pane);
+		const group = "group" in target ? target.group : groupOf(tree, target.beside)?.paneGroup;
+		if (group === undefined) return open(desk, tile, { at: "layout" }, area);
+		const next = splitOff(tree, pane, group, target.at);
+		return focus(shaped({ ...desk, tree: unzoomed(next), tiles }, area), pane);
 	}
 	if (desk.layout !== null) {
 		const last = groupsOf(tree).at(-1)!.paneGroup;
-		const laid = laidOut({ ...desk, tree: splitOff(tree, pane, last, "right"), tiles }, area);
+		const laid = laidOut({ ...desk, tree: unzoomed(splitOff(tree, pane, last, "right")), tiles }, area);
 		return focus(fits(laid.tree!, area) ? laid : stacked(desk, pane, tiles), pane);
 	}
 	// The person's own arrangement: only the largest tile gives room.
 	const largest = sizesOf(tree, area).reduce((best, each) => (room(each.area) > room(best.area) ? each : best));
 	const edge = largest.area.width >= largest.area.height ? "right" : "bottom";
 	const split = splitOff(tree, pane, largest.group.paneGroup, edge);
-	return focus(fits(split, area) ? { ...desk, tree: split, tiles } : stacked(desk, pane, tiles), pane);
+	return focus(fits(split, area) ? { ...desk, tree: unzoomed(split), tiles } : stacked(desk, pane, tiles), pane);
+}
+
+/** `desk` at `tile`: gone to where it is open, else in the place of the one in use, so that nothing else moves. */
+export function visit(desk: Desk, tile: Tile, area: Area): Desk {
+	const used = usedOf(desk);
+	const known = desk.tiles[paneOf(tile)] !== undefined;
+	return open(desk, tile, known || used === undefined ? { at: "layout" } : { at: "place", pane: used }, area);
+}
+
+/** `tile` alone, laid out as `desk` is once others come. */
+export const startedFrom = (desk: Desk, tile: Tile, area: Area): Desk =>
+	open({ ...desk, tree: null, tiles: {}, focused: null, resized: false }, tile, { at: "layout" }, area);
+
+/** How many tiles are open; from two on they are a grid. */
+export const countOf = (desk: Desk): number => (desk.tree === null ? 0 : panesOf(desk.tree).length);
+
+/** `desk` with the tile in use alone. */
+export function onlyUsed(desk: Desk, area: Area): Desk {
+	const used = usedOf(desk);
+	return desk.tree === null
+		? desk
+		: close(
+				desk,
+				panesOf(desk.tree).filter((pane) => pane !== used),
+				area,
+			);
 }
 
 /** Where one more tile would leave too little of each to use, it opens as a tab on the one in use. */
@@ -138,11 +167,11 @@ function withTab(node: PaneNode, group: PaneGroupId, pane: PaneId): PaneNode {
 	return node.paneGroup === group ? { ...node, tabs: [...node.tabs, pane] } : node;
 }
 
-/** `desk` with `pane` in use, in front of its group; a full-screen tile gives way to another. */
+/** `desk` with `pane` in use, in front of its group; where a tile fills the page, that one does now. */
 export function focus(desk: Desk, pane: PaneId): Desk {
 	if (desk.tree === null || groupOf(desk.tree, pane) === undefined) return desk;
 	const zoomed = zoomedGroup(desk.tree);
-	const shown = zoomed === undefined || zoomed.tabs.includes(pane) ? desk.tree : zoomPane(desk.tree, null);
+	const shown = zoomed === undefined || zoomed.tabs.includes(pane) ? desk.tree : zoomPane(desk.tree, pane);
 	const front = groupOf(shown, pane)!.active === pane;
 	if (front && shown === desk.tree && desk.focused === pane) return desk;
 	return { ...desk, tree: front ? shown : activatePane(shown, pane), focused: pane };

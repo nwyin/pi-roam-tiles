@@ -29,7 +29,7 @@ import { ThingPages } from "@earendil-works/pi-roam/v1/web/kit";
 import { panesOf } from "@earendil-works/pi-roam/v1/web/layout";
 import { SessionParts } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useMemo } from "react";
-import { paneOf, refit, saveable, type Tile, withSaved } from "./desk.ts";
+import { type Desk, paneOf, saveable, type Tile, withSaved } from "./desk.ts";
 import { AreaSlot, DeskSlot } from "./desk-slot.ts";
 import { SavedIcon, TilesIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
@@ -190,11 +190,11 @@ function Things({
 }
 
 /** Shows what was saved (first: Enter on a known name opens it), saves what is open under the name typed, forgets. */
-export function SavedPage() {
+export function SavedPage({ show }: { readonly show: (desk: Desk) => void }) {
 	const { t } = useMessages(messages);
 	const query = useCommandMenuQuery();
 	const name = query.trim();
-	const [desk, setDesk] = usePageSlot(DeskSlot);
+	const [desk] = usePageSlot(DeskSlot);
 	const [area] = usePageSlot(AreaSlot);
 	const [saved, setSaved] = useSaved();
 	const now = saveable(desk, area);
@@ -209,7 +209,7 @@ export function SavedPage() {
 							hint={count(each.desk)}
 							icon={TilesIcon}
 							key={each.name}
-							onPick={() => setDesk(refit(each.desk, area))}
+							onPick={() => show(each.desk)}
 							title={each.name}
 						/>
 					))}

@@ -15,5 +15,8 @@ export const SavedSlot = web.pageSlot<readonly SavedDesk[]>("saved", {
 /** Whether the browser refused to store the last save (its storage is full or off): it is gone with the page then. */
 export const SavedRefusedSlot = web.pageSlot<boolean>("saved-refused", { initial: false });
 
+/** Whether the tiles are this tab's chat area: a chat gone to from anywhere shows among them (`chat-area.tsx`). */
+export const LiveSlot = web.pageSlot<boolean>("live", { initial: false });
+
 /** The room the tiles last had: a chat sent there from elsewhere is laid out for it. */
 export const AreaSlot = web.pageSlot<Area>("area", { initial: { width: 1600, height: 900 } });

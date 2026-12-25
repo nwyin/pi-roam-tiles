@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.0]
+
+- **No Tiles page any more.** One chat is Pi Roam's own page, as without this plugin. A second one opens beside it, on a
+  page that looks the same: tabs in the top row, no bar of its own. Back at one, that chat's page shows again.
+- **Alt+click opens beside, a plain click takes the place of the tile in use.** Before, a plain click added a tile and
+  Alt+click left the tiles. Looking at a chat no longer moves or resizes the others.
+- **A drag from the sidebar mentions in a chat again,** wherever in it, as without this plugin. The border around the chat
+  is for tiles: dropped there, it opens on that side, also beside a chat that shows alone. Before, most of a chat opened a
+  tile, and its middle pushed the chat out.
+- The sidebar marks what is open and lists the saved tiles.
+- A tile that fills the page keeps filling it while you go from chat to chat.
+- `mod+;` `o` keeps only the tile in use. `mod+;` `t` shows the tiles again from another page.
+- Layouts, filling the page and adding are three buttons in the title bar.
+- A chat not sent yet at the top of your Pi keeps its words between its tile and the start screen.
+
 ## [0.2.2]
 
 - A tile closes whenever what it shows is gone, however long ago: also a chat that was deleted or whose project was

@@ -1,17 +1,15 @@
-// A chat, a document or a widget dragged from the sidebar onto the tiles: near a tile's edge it opens on that side, in
-// the middle it takes the tile's place. Over a message field it stays what it was, a mention.
+// A chat, a document or a widget dragged from the sidebar onto the tiles: in the band around a tile it opens on that side
+// (`zones.ts`). In a chat it stays Pi Roam's own, a mention; in the middle of anything else it takes that tile's place.
 import type { SessionId, ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { SessionMention } from "@earendil-works/pi-roam/v1/sessions";
-import type { PaneEdge, PaneGroupId, PaneId } from "@earendil-works/pi-roam/v1/web/layout";
+import type { PaneGroupId, PaneId } from "@earendil-works/pi-roam/v1/web/layout";
 import { carriesMentions, droppedMentions } from "@earendil-works/pi-roam/v1/web/mentions";
 import { type ComponentProps, type DragEvent, type RefObject, useState } from "react";
 import type { Tile, Where } from "./desk.ts";
 import styles from "./tiles.module.css";
+import { edgeUnder } from "./zones.ts";
 
 type At = { readonly where: Where; readonly box: Readonly<Record<"left" | "top" | "width" | "height", number>> };
-
-/** How near an edge is the edge: this part of the tile's side. */
-const EDGE = 0.28;
 
 export function DropOnTiles({
 	root,
@@ -25,7 +23,7 @@ export function DropOnTiles({
 	const [at, setAt] = useState<At>();
 	const over = (event: DragEvent): At | undefined => {
 		const target = event.target as Element;
-		if (!carriesMentions(event.dataTransfer) || target.closest("[data-message]") !== null) return undefined;
+		if (!carriesMentions(event.dataTransfer)) return undefined;
 		return placeAt(root.current!, target, event.clientX, event.clientY);
 	};
 	return (
@@ -37,6 +35,8 @@ export function DropOnTiles({
 			}}
 			onDragOverCapture={(event) => {
 				const next = over(event);
+				// First: this leaves the tiles as well.
+				if (next !== undefined && at === undefined) endMention(event.target as Element);
 				setAt((now) => (JSON.stringify(now) === JSON.stringify(next) ? now : next));
 				if (next === undefined) return;
 				event.preventDefault();
@@ -60,6 +60,11 @@ export function DropOnTiles({
 	);
 }
 
+/** Tells the chat under a drag that it left: come from its middle to the band around, its "mention" sign would stay. */
+export function endMention(target: Element): void {
+	target.closest("[data-attach-drop]")?.dispatchEvent(new DragEvent("dragleave", { bubbles: true }));
+}
+
 function placeAt(root: HTMLElement, target: Element, x: number, y: number): At | undefined {
 	const all = root.getBoundingClientRect();
 	const boxOf = (rect: Omit<DOMRect, "toJSON">, part = { left: 0, top: 0, width: 1, height: 1 }) => ({
@@ -78,23 +83,19 @@ function placeAt(root: HTMLElement, target: Element, x: number, y: number): At |
 	);
 	if (group === null || body?.dataset.pane === undefined) return undefined;
 	const rect = group.getBoundingClientRect();
-	const across = (x - rect.x) / rect.width;
-	const down = (y - rect.y) / rect.height;
-	const near: readonly (readonly [PaneEdge, number])[] = [
-		["left", across],
-		["right", 1 - across],
-		["top", down],
-		["bottom", 1 - down],
-	];
-	const [edge, distance] = near.reduce((best, each) => (each[1] < best[1] ? each : best));
-	if (distance >= EDGE) return { where: { at: "place", pane: body.dataset.pane as PaneId }, box: boxOf(rect) };
+	const edge = edgeUnder(group, target, x, y);
+	if (edge === undefined) {
+		// A chat is never pushed out by a drop, wherever in it: a click does that.
+		if (body.querySelector("[data-attach-drop], [data-coding-session]") !== null) return undefined;
+		return { where: { at: "place", pane: body.dataset.pane as PaneId }, box: boxOf(rect) };
+	}
 	return {
 		where: { at: edge, group: group.dataset.paneGroup as PaneGroupId },
 		box: boxOf(rect, HALVES[edge]),
 	};
 }
 
-const HALVES = {
+export const HALVES = {
 	left: { left: 0, top: 0, width: 0.5, height: 1 },
 	right: { left: 0.5, top: 0, width: 0.5, height: 1 },
 	top: { left: 0, top: 0, width: 1, height: 0.5 },
@@ -102,7 +103,7 @@ const HALVES = {
 } as const;
 
 /** What a drag from the sidebar names: a session, or a thing seen from a workspace; nothing else is a tile. */
-function tileOf(data: DataTransfer): Tile | undefined {
+export function tileOf(data: DataTransfer): Tile | undefined {
 	const mention = droppedMentions(data)?.mentions[0];
 	if (mention === undefined) return undefined;
 	const { session, thing, workspace } = mention.subject as Record<string, unknown>;
