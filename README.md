@@ -1,3 +1,10 @@
+[![Tiles for Pi Roam — northern lights over a fjord][cover]][trailer]
+
+**[Watch the 32-second trailer][trailer]** · MP4 · 720p · 6.6 MB
+
+[cover]: docs/cover.png
+[trailer]: https://github.com/nwyin/pi-roam-tiles/raw/refs/heads/main/docs/tiles-share.mp4
+
 # Tiles
 
 Several chats side by side in [Pi Roam](https://pi.dev/roam), with documents, widgets, diffs and terminals in tiles
