@@ -187,6 +187,7 @@ async function pick(b: Browser, button: string, query: string, title: string, se
 	if (button === SAVED) {
 		await b.click("[data-tiles-layouts]");
 		await b.wait(`document.querySelector("[data-tiles-saved]") !== null`);
+		await b.wait(`getComputedStyle(document.querySelector('[role="menu"]')).opacity === "1"`);
 		await b.click("[data-tiles-saved]");
 	} else await b.click(BAR(button));
 	await b.wait(`document.activeElement.matches('input[role="combobox"], [role="dialog"] input')`);
@@ -1043,6 +1044,29 @@ it("goes on beside a view that throws and one that never loads", { skip: BROWSER
 		{ beside: [broken], errors: ["the throwing view threw"] },
 	);
 });
+
+it(
+	"types a name into the saved tiles, not into the chat, once the menu that led there is gone",
+	{ skip: BROWSER_SKIP },
+	async () => {
+		await onTiles(ULTRAWIDE, async ({ b, ids }) => {
+			await threeOpen(b, ids);
+			await b.click("[data-tiles-layouts]");
+			// As a hand is: the menu is all there, so it fades out while the names already have the keyboard.
+			await b.wait(`document.querySelector('[role="menu"]') !== null`);
+			await b.wait(`getComputedStyle(document.querySelector('[role="menu"]')).opacity === "1"`);
+			await b.click("[data-tiles-saved]");
+			const typing = `document.activeElement.closest('[role="dialog"]') !== null`;
+			await b.wait(typing);
+			await b.wait(`document.querySelector('[role="menu"]') === null`);
+			await pause(100);
+			assert.ok(await b.evaluate(typing));
+			await b.call("Input.insertText", { text: "pair" });
+			await b.wait(`document.querySelector('[role="dialog"]').textContent.includes("Save these tiles as")`);
+			assert.equal(await b.evaluate(`${FIELDS}.map((one) => one.textContent).join("")`), "");
+		});
+	},
+);
 
 it("shares saved tiles between browser tabs, and says when they weren't stored", { skip: BROWSER_SKIP }, async () => {
 	await onTiles(ULTRAWIDE, async ({ b, ids, tiles, open }) => {

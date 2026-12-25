@@ -100,7 +100,13 @@ function LayoutMenu({
 			</Menu.Trigger>
 			<Menu.Portal>
 				<Menu.Positioner align="end" sideOffset={4}>
-					<Menu.Popup finalFocus={(how) => (how === "keyboard" ? true : (inUse() ?? true))}>
+					<Menu.Popup
+						finalFocus={(how) => {
+							// The saved tiles, picked here, may have the keyboard before this is gone: a name typed is for them.
+							if (document.activeElement?.closest('[role="dialog"]')) return false;
+							return how === "keyboard" ? true : (inUse() ?? true);
+						}}
+					>
 						{LAYOUTS.map((each) => {
 							const Icon = LAYOUT_ICONS[each];
 							return (

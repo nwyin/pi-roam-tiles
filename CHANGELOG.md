@@ -6,6 +6,8 @@
   those between move up; the layout and the sizes stay. The band around a tile still means that side of it.
 - **Tiles only become tabs of one tile with Shift held.** Before, a tab dropped on another tile's tabs or its middle did
   that, so dragging along the row of tabs always ended there.
+- **A name typed for saved tiles no longer lands in the chat.** After "Saved tiles…" in the layouts menu, the closing menu
+  took the keyboard back to the message field.
 
 ## [0.3.0]
 
