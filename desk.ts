@@ -13,6 +13,7 @@ import {
 	type PaneDirection,
 	type PaneEdge,
 	type PaneEdit,
+	type PaneGroup,
 	type PaneGroupId,
 	type PaneId,
 	type PaneNode,
@@ -284,13 +285,62 @@ export function toFront(desk: Desk): Desk {
 
 function swapGroups(desk: Desk, one: PaneGroupId, other: PaneGroupId): Desk {
 	if (one === other || desk.tree === null) return desk;
-	const groups = new Map(groupsOf(desk.tree).map((group) => [group.paneGroup, group]));
-	const swapped = (node: PaneNode): PaneNode => {
-		if (node.kind === "split") return { ...node, children: node.children.map(swapped) };
-		if (node.paneGroup === one) return groups.get(other)!;
-		return node.paneGroup === other ? groups.get(one)! : node;
-	};
-	return { ...desk, tree: swapped(desk.tree) };
+	const groups = groupsOf(desk.tree);
+	const named = (id: PaneGroupId) => groups.find((group) => group.paneGroup === id)!;
+	const swapped = groups.map((group) =>
+		group.paneGroup === one ? named(other) : group.paneGroup === other ? named(one) : group,
+	);
+	return { ...desk, tree: refilled(desk.tree, swapped) };
+}
+
+/** `tree` with `groups` where its own are, in their order: the splits and their sizes stay. */
+function refilled(tree: PaneNode, groups: readonly PaneGroup[]): PaneNode {
+	const left = [...groups];
+	const fill = (node: PaneNode): PaneNode =>
+		node.kind === "split" ? { ...node, children: node.children.map(fill) } : left.shift()!;
+	return fill(tree);
+}
+
+/** Where a tile dragged by its tab goes: to a side of a tile, to its place, or among its tabs. */
+export type Onto =
+	| { readonly at: PaneEdge | "place"; readonly group: PaneGroupId }
+	/** Before the tab `before`; `null`: last. */
+	| { readonly at: "tabs"; readonly group: PaneGroupId; readonly before: PaneId | null };
+
+/** `desk` with the tile `pane` dragged there; `desk` itself where that leaves every tile as it is. */
+export function move(desk: Desk, pane: PaneId, onto: Onto, area: Area): Desk {
+	if (desk.tree === null) return desk;
+	const { group: paneGroup } = onto;
+	const next =
+		onto.at === "tabs"
+			? edit(desk, { kind: "move", pane, paneGroup, before: onto.before }, area)
+			: onto.at === "place"
+				? toPlaceOf(desk, pane, paneGroup, area)
+				: edit(desk, { kind: "split", pane, paneGroup, edge: onto.at }, area);
+	return tabsOf(next.tree) === tabsOf(desk.tree) ? desk : next;
+}
+
+/** The tile `pane` in the place of `group`, those between moving up by one, as in a list: no tile changes its size. */
+function toPlaceOf(desk: Desk, pane: PaneId, group: PaneGroupId, area: Area): Desk {
+	const tree = desk.tree!;
+	const groups = groupsOf(tree);
+	const from = groupOf(tree, pane);
+	const to = groups.findIndex((each) => each.paneGroup === group);
+	if (from === undefined || to === -1 || from.paneGroup === group) return desk;
+	if (from.tabs.length === 1) {
+		const others = groups.filter((each) => each !== from);
+		return { ...desk, tree: refilled(tree, others.toSpliced(to, 0, from)) };
+	}
+	// Out of a stack, which stays: one more tile, before the one there.
+	if (desk.layout !== null) return laidOut({ ...desk, tree: unzoomed(splitOff(tree, pane, group, "left")) }, area);
+	const { width, height } = sizesOf(tree, area)[to]!.area;
+	return { ...desk, tree: unzoomed(splitOff(tree, pane, group, width >= height ? "left" : "top")) };
+}
+
+/** Which tabs are where, whatever their groups are called. */
+function tabsOf(node: PaneNode | null): string {
+	if (node === null) return "";
+	return node.kind === "group" ? node.tabs.join("+") : `${node.direction}(${node.children.map(tabsOf).join()})`;
 }
 
 export function toggleFull(desk: Desk): Desk {

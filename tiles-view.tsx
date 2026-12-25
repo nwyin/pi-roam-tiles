@@ -35,6 +35,7 @@ import { DropOnTiles } from "./drop.tsx";
 import { useFocusOfThePerson } from "./focus-guard.ts";
 import type { Area } from "./layouts.ts";
 import { messages } from "./messages.ts";
+import { MoveTiles } from "./move-tiles.tsx";
 import type { TilesKind } from "./own.ts";
 import { type TileActions, TileContent } from "./tile-content.tsx";
 import { iconOf, NoName, TileName, useNamesOfTiles } from "./tile-names.tsx";
@@ -169,6 +170,7 @@ function Screen() {
 						tree={desk.tree}
 					/>
 				)}
+				<MoveTiles change={change} panes={panes} root={root} />
 			</DropOnTiles>
 		</div>
 	);

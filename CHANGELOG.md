@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0]
+
+- **Drag a tile by its tab to move it.** Dropped on another tile, or anywhere on that one's tabs, it takes its place and
+  those between move up; the layout and the sizes stay. The band around a tile still means that side of it.
+- **Tiles only become tabs of one tile with Shift held.** Before, a tab dropped on another tile's tabs or its middle did
+  that, so dragging along the row of tabs always ended there.
+
 ## [0.3.0]
 
 - **No Tiles page any more.** One chat is Pi Roam's own page, as without this plugin. A second one opens beside it, on a

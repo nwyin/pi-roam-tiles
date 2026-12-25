@@ -31,10 +31,14 @@ There is no page to go to: one chat looks as it always did, and a second one ope
 - **Layouts,** in the title bar: columns, grid, one main tile with the rest stacked, or a spiral, and each of them turned.
   Tiles too narrow for a chat wrap into rows, and where one more would leave too little of each, it opens as a tab on the
   one in use.
-- **Your own arrangement:** drag a tab to a tile's edge, or onto another's tabs to stack them; drag the lines between
-  tiles; drag from the sidebar to the border around a tile. Dropped in the chat itself, on its messages or its message
-  box, it is a mention, as ever; the middle of a document or a widget gives its place. Once you build something no
-  layout makes, it is left as you made it, until you pick a layout again.
+- **Move a tile:** drag it by its tab onto another tile, or onto that one's tabs. It takes that place and those between
+  move up, as in a list; the layout and the sizes stay. A chat not started yet moves the same way. Escape calls it off.
+- **Tiles as tabs of one tile:** hold **Shift** while you drop one on another. Without Shift a drag never does this. In
+  such a tile, drag its tabs into order; drag one onto another tile to have it on its own again.
+- **Your own arrangement:** drag a tab to a tile's edge to put it on that side; drag the lines between tiles; drag from
+  the sidebar to the border around a tile. Dropped in the chat itself, on its messages or its message box, it is a
+  mention, as ever; the middle of a document or a widget gives its place. Once you build something no layout makes, it is
+  left as you made it, until you pick a layout again.
 - **Saved tiles** keeps what is open under a name. The sidebar lists them: a press brings one back.
 - A tab says what its chat does: “(needs you)” and a yellow dot, a mark while it works, “(failed)” when it did.
 

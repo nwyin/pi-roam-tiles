@@ -20,6 +20,8 @@ import {
 	focus,
 	isFull,
 	MOST_TILES,
+	move,
+	type Onto,
 	onlyUsed,
 	open,
 	paneOf,
@@ -140,6 +142,47 @@ it("moves a tile dragged by its tab, and stacks one dropped on another's tabs", 
 	const [b, both] = groupsOf(stacked.tree!);
 	assert.equal(sizesOf(stacked.tree!, ULTRAWIDE)[0]!.area.width, ULTRAWIDE.width / 2);
 	assert.deepEqual([b!.tabs.length, both!.active], [1, at("a")]);
+});
+
+it("moves a tile to another's place, those between moving up, and never into its tabs", () => {
+	const onto = (desk: Desk, name: string, where: "place" | "left" | "right" | "bottom" = "place"): Onto => ({
+		at: where,
+		group: groupOfTile(desk, name),
+	});
+	const moved = (desk: Desk, name: string, to: Onto) => move(desk, at(name), to, ULTRAWIDE);
+	const desk = opened("abcd");
+	assert.equal(drawn(moved(desk, "d", onto(desk, "a")).tree), "[d a b c]");
+	assert.equal(drawn(moved(desk, "a", onto(desk, "c")).tree), "[b c a d]");
+	assert.equal(moved(desk, "a", onto(desk, "c")).layout, "columns");
+	assert.equal(moved(desk, "a", onto(desk, "c")).focused, at("d"), "the one in use stays it");
+	// What changes nothing is nothing.
+	assert.equal(moved(desk, "a", onto(desk, "a")), desk);
+	assert.equal(moved(desk, "a", onto(desk, "b", "left")), desk);
+	assert.equal(moved(desk, "gone", onto(desk, "b")), desk);
+	// Every layout stays, and so do a person's own splits and their sizes.
+	const grid = withLayout(desk, "grid", ULTRAWIDE);
+	assert.equal(drawn(grid.tree), "{[a b] [c d]}");
+	const turned = moved(grid, "d", onto(grid, "a"));
+	assert.deepEqual([drawn(turned.tree), turned.layout], ["{[d a] [b c]}", "grid"]);
+	const own = moved(desk, "d", onto(desk, "b", "bottom"));
+	assert.deepEqual([drawn(own.tree), own.layout], ["[a {b d} c]", null]);
+	const [first, second] = groupsOf(own.tree!);
+	const wide = edit(
+		own,
+		{ kind: "resize", direction: "row", first: first!.paneGroup, second: second!.paneGroup, share: 0.7 },
+		ULTRAWIDE,
+	);
+	const sizes = (one: Desk) => sizesOf(one.tree!, ULTRAWIDE).map(({ area }) => area);
+	const kept = moved(wide, "c", onto(wide, "a"));
+	assert.equal(drawn(kept.tree), "[c {a b} d]");
+	assert.deepEqual(sizes(kept), sizes(wide));
+	// Out of a stack it is a tile again, in the layout or beside.
+	const stacked = move(desk, at("a"), { at: "tabs", group: groupOfTile(desk, "c"), before: at("c") }, ULTRAWIDE);
+	assert.equal(drawn(stacked.tree), "[b a+c d]");
+	assert.equal(drawn(moved(stacked, "a", onto(stacked, "b")).tree), "[a b c d]");
+	assert.equal(drawn(moved({ ...stacked, layout: null }, "a", onto(stacked, "d")).tree), "[b c {a d}]");
+	const order = move(stacked, at("c"), { at: "tabs", group: groupOfTile(stacked, "c"), before: at("a") }, ULTRAWIDE);
+	assert.equal(drawn(order.tree), "[b c+a d]");
 });
 
 it("remembers how large the main tile was made", () => {
@@ -318,6 +361,8 @@ it("stays whole whatever is done to it, in any order", () => {
 			() => refit(desk, area),
 			() => toggleFull(desk),
 			() => edit(desk, { kind: "split", pane: pane(), paneGroup: paneGroup(), edge: edge() }, area),
+			() => move(desk, pane(), { at: pick(["place", "left", "bottom"] as const), group: paneGroup() }, area),
+			() => move(desk, pane(), { at: "tabs", group: paneGroup(), before: pick([pane(), null]) }, area),
 			() => edit(desk, { kind: "move", pane: pane(), paneGroup: paneGroup(), before: null }, area),
 		])();
 		const panes = desk.tree === null ? [] : panesOf(desk.tree);

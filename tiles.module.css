@@ -123,6 +123,54 @@
 	z-index: 6;
 }
 
+/* What a drop would do, over the tile it is for: above its middle, where the pointer and what it carries often are. */
+.dropLabel {
+	align-items: center;
+	background: var(--semantic-color-background-surface);
+	border-radius: var(--semantic-dimension-radius-small);
+	display: flex;
+	flex-direction: column;
+	font: var(--semantic-typography-ui-secondary);
+	inset-block-start: 30%;
+	inset-inline-start: 50%;
+	max-inline-size: 90%;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	position: absolute;
+	text-align: center;
+	translate: -50% -50%;
+}
+
+.dropLabel > small {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+/* Between two tabs. */
+.dropLine {
+	background: var(--semantic-color-border-information);
+	pointer-events: none;
+	position: absolute;
+	z-index: 6;
+}
+
+/* The tile being dragged, where it still is. */
+.moving {
+	background: color-mix(in srgb, var(--semantic-color-background-canvas) 60%, transparent);
+	pointer-events: none;
+	position: absolute;
+	z-index: 6;
+}
+
+.ghost {
+	pointer-events: none;
+	position: fixed;
+	z-index: 1000;
+}
+
+.desk:has(> [data-tiles-moving]) [data-pane-tab] * {
+	cursor: grabbing;
+}
+
 /* Pi Roam's sign that a drop mentions, only over the part of a chat where one does (`zones.ts`); one for files, over all
    of it. */
 @media (width >= 48rem) {

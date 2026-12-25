@@ -395,6 +395,137 @@ it("puts what is dropped in the middle of a document in its place", { skip: BROW
 	});
 });
 
+const tabOf = (id: WorkspaceId | undefined, kind = "session") => `[data-pane-tab="${kind}:${id}"]`;
+
+/** Drags a tile by its tab to a point, where what a drop does is `sign` (`undefined`: nothing), and drops it. */
+async function dragTab(
+	b: Browser,
+	id: WorkspaceId | undefined,
+	{ x, y }: { readonly x: number; readonly y: number },
+	sign: string | undefined,
+	{
+		kind = "session",
+		modifiers = 0,
+		seen = async () => {},
+	}: { readonly kind?: string; readonly modifiers?: number; readonly seen?: () => Promise<void> } = {},
+) {
+	const from = await b.box(`${tabOf(id, kind)} [data-pane-title]`);
+	const mouse = (type: string, x: number, y: number, buttons = 1) =>
+		b.call("Input.dispatchMouseEvent", {
+			type,
+			x,
+			y,
+			button: type === "mouseMoved" && buttons === 0 ? "none" : "left",
+			buttons,
+			clickCount: type === "mouseMoved" ? 0 : 1,
+			modifiers,
+		});
+	const [startX, startY] = [from.x + from.width / 2, from.y + from.height / 2];
+	await mouse("mouseMoved", startX, startY, 0);
+	await mouse("mousePressed", startX, startY);
+	for (const part of [0.1, 0.5, 1])
+		await mouse("mouseMoved", startX + (x - startX) * part, startY + (y - startY) * part);
+	await b.wait(`document.querySelector("[data-tiles-moving]") !== null`);
+	await b.wait(`document.querySelector("[data-tiles-drop]")?.dataset.tilesDrop === ${JSON.stringify(sign)}`);
+	await seen();
+	await mouse("mouseReleased", x, y, 0);
+	await b.wait(`document.querySelector("[data-tiles-moving], [data-tiles-drop], [data-pane-ghost]") === null`);
+}
+
+it("moves a tile dragged by its tab, and stacks it only with Shift", { skip: BROWSER_SKIP }, async () => {
+	await onTiles(ULTRAWIDE, async ({ b, ids, tiles, key, shot }) => {
+		await threeOpen(b, ids);
+		await b.evaluate(`${FIELDS}[0].dataset.mine = "kept"`);
+		const middle = async (id: WorkspaceId | undefined) => {
+			const { x, y, width, height } = await b.box(`[data-tile="${id}"]`);
+			return { x: x + width / 2, y: y + height / 2 };
+		};
+		const tab = async (id: WorkspaceId | undefined) => {
+			const { x, y, width, height } = await b.box(tabOf(id));
+			return { x: x + width - 4, y: y + height / 2 };
+		};
+		// Along the row of tabs, and into the middle of a chat: its place.
+		await dragTab(b, ids.Alpha, await tab(ids.Beta), "place", { seen: async () => void (await shot("move")) });
+		await names(b, "Beta,Alpha,Gamma");
+		await dragTab(b, ids.Gamma, await middle(ids.Beta), "place");
+		await names(b, "Gamma,Beta,Alpha");
+		// The row past its last tab is the tile's as well, and so is a little below it.
+		const far = await b.box(`[data-tile="${ids.Alpha}"]`);
+		await dragTab(b, ids.Gamma, { x: far.x + far.width - 30, y: (await tab(ids.Alpha)).y }, "place");
+		await names(b, "Beta,Alpha,Gamma");
+		const alpha = await b.box(`[data-tile="${ids.Alpha}"]`);
+		await dragTab(b, ids.Gamma, { x: alpha.x + 60, y: alpha.y + 12 }, "place");
+		await names(b, "Beta,Gamma,Alpha");
+		assert.equal(await b.evaluate(USED), "Gamma", "the one in use stays it");
+		assert.equal(await b.evaluate(`document.querySelector("[data-tiles]").dataset.tiles`), "columns");
+		// On itself, and beside the one it is beside already: nothing.
+		await dragTab(b, ids.Beta, await middle(ids.Beta), undefined);
+		const next = await b.box(`[data-tile="${ids.Gamma}"]`);
+		await dragTab(b, ids.Beta, { x: next.x + 20, y: 600 }, undefined);
+		await names(b, "Beta,Gamma,Alpha");
+		// Around a tile: that side.
+		await dragTab(b, ids.Beta, { x: next.x + next.width - 20, y: 600 }, "right");
+		await names(b, "Gamma,Beta,Alpha");
+		// Escape calls it off, and the release after it shows nothing.
+		const onto = await middle(ids.Gamma);
+		await dragTab(b, ids.Alpha, onto, "place", {
+			seen: async () => {
+				await key("Escape", "Escape");
+				await b.wait(`document.querySelector("[data-tiles-moving]") === null`);
+			},
+		});
+		await names(b, "Gamma,Beta,Alpha");
+
+		// Shift, also pressed on the way: among its tabs. There, tabs are put in order without it.
+		await dragTab(b, ids.Alpha, await middle(ids.Beta), "place", {
+			seen: async () => {
+				await b.call("Input.dispatchKeyEvent", {
+					type: "keyDown",
+					key: "Shift",
+					code: "ShiftLeft",
+					modifiers: SHIFT,
+				});
+				await b.wait(drops("tabs"));
+				await shot("stack");
+				await b.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Shift", code: "ShiftLeft" });
+				await b.wait(drops("place"));
+			},
+		});
+		await names(b, "Gamma,Alpha,Beta");
+		await dragTab(b, ids.Alpha, await middle(ids.Beta), "tabs", { modifiers: SHIFT });
+		await names(b, "Gamma,Beta+Alpha");
+		const beta = await b.box(tabOf(ids.Beta));
+		await dragTab(b, ids.Alpha, { x: beta.x + 4, y: beta.y + 10 }, "order", {
+			seen: async () => void (await shot("order")),
+		});
+		await names(b, "Gamma,Alpha+Beta");
+		// Out again.
+		await dragTab(b, ids.Alpha, await middle(ids.Gamma), "place");
+		await names(b, "Alpha,Gamma,Beta");
+		const widths = (await tiles()).map((one) => one.width);
+		assert.ok(Math.max(...widths) - Math.min(...widths) <= 2, `${widths}`);
+		assert.equal(await b.evaluate(`document.querySelectorAll('[data-mine="kept"]').length`), 1, "never drawn anew");
+
+		// A press that doesn't move is a click, also right after a drag.
+		await b.click(`${tabOf(ids.Beta)} [data-pane-title]`);
+		await b.wait(`${USED} === "Beta"`);
+	});
+});
+
+it("keeps the layout as tiles are dragged in it, a chat not started too", { skip: BROWSER_SKIP }, async () => {
+	await onTiles({ ...DESKTOP, width: 1440, height: 860 }, async ({ b, ids, shot }) => {
+		await threeOpen(b, ids);
+		await newBeside(b);
+		await names(b, "Alpha,Beta,Gamma,New chat");
+		await layOut(b, "grid");
+		const alpha = await b.box(`[data-tile="${ids.Alpha}"]`);
+		const onto = { x: alpha.x + alpha.width / 2, y: alpha.y + alpha.height / 2 };
+		await dragTab(b, ids.project, onto, "place", { kind: "new", seen: async () => void (await shot("grid-move")) });
+		await names(b, "New chat,Alpha,Beta,Gamma");
+		await b.wait(`document.querySelector("[data-tiles=grid]") !== null`);
+	});
+});
+
 it("adds a chat's diff, a new chat and a saved set from the command menu", { skip: BROWSER_SKIP }, async () => {
 	await onTiles(ULTRAWIDE, async ({ b, ids, shot }) => {
 		await threeOpen(b, ids);
@@ -822,9 +953,9 @@ it("follows Tab, a jump of a screen reader and a press inside a widget", { skip:
 it("closes the tab that shows, not the one it was dropped on", { skip: BROWSER_SKIP }, async () => {
 	await onTiles(ULTRAWIDE, async ({ b, ids, key }) => {
 		await threeOpen(b, ids);
-		const tab = (name: string) => `[data-pane-tab="session:${ids[name]}"]`;
-		const onto = await b.box(tab("Gamma"));
-		await b.drag(tab("Alpha"), onto.x + onto.width - 4, onto.y + onto.height / 2);
+		const onto = await b.box(tabOf(ids.Gamma));
+		const end = { x: onto.x + onto.width - 4, y: onto.y + onto.height / 2 };
+		await dragTab(b, ids.Alpha, end, "tabs", { modifiers: SHIFT });
 		await names(b, "Beta,Gamma+Alpha");
 		await key(";", "Semicolon", CTRL);
 		await key("w", "KeyW");
