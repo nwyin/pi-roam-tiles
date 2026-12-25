@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.2]
+
+- A tile closes whenever what it shows is gone, however long ago: also a chat that was deleted or whose project was
+  archived or deleted, and a deleted document or widget. Before, these stayed as "Not available".
+- A document at the top of the Pi stays open when the project it was opened from is archived.
+
 ## [0.2.1]
 
 - Archiving a chat closes its tile, with the side views and documents of that chat that are open in tiles.

@@ -23,7 +23,7 @@ import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { AddPage, SavedPage } from "./add-page.tsx";
 import { AskingChats } from "./asking.tsx";
 import { Boundary, TileBoundary } from "./boundary.tsx";
-import { CloseArchived } from "./close-archived.tsx";
+import { CloseGone } from "./close-gone.tsx";
 import { AddTile, FlipLayout, FullTile, NewChatTile, NextLayout, SavedTiles, Swap, ToFront } from "./commands.ts";
 import {
 	atPiece,
@@ -37,6 +37,7 @@ import {
 	open,
 	paneOf,
 	refit,
+	seenFrom,
 	swap,
 	type Tile,
 	toFront,
@@ -118,6 +119,10 @@ function Screen({ thing }: ScreenProps) {
 		(panes: readonly PaneId[]) => change((now, room) => close(now, panes, room)),
 		[change],
 	);
+	const seeFrom = useCallback(
+		(pane: PaneId, workspace: WorkspaceId) => change((now) => seenFrom(now, pane, workspace)),
+		[change],
+	);
 	const place = usePlaceOf(used === undefined ? undefined : desk.tiles[used]);
 	const newChat = () => openTile({ kind: "new", place });
 	const openMenu = useOpenCommandMenu();
@@ -181,9 +186,11 @@ function Screen({ thing }: ScreenProps) {
 					<TileName pane={pane} report={report} tile={tile} />
 				</Boundary>
 			))}
-			<Boundary failed={() => null} waiting={null} what="closing archived chats">
-				<CloseArchived close={closePanes} tiles={desk.tiles} />
-			</Boundary>
+			{tiles.map(([pane, tile]) => (
+				<Boundary failed={() => null} key={pane} waiting={null} what="closing a tile whose chat is gone">
+					<CloseGone close={closePanes} pane={pane} seeFrom={seeFrom} tile={tile} />
+				</Boundary>
+			))}
 			{narrow ? null : <SidebarOpens open={openTile} self={thing} />}
 			<TilesBar
 				add={openMenu === undefined ? undefined : add}

@@ -60,7 +60,8 @@ All can be changed in Pi's keyboard settings.
   saved with `pi.state` stays. Opening or closing another tile in the same row leaves it alone.
 - Twelve tiles at most; past that a new one takes the place of the one in use.
 - Closing a tile closes nothing else: the chat goes on.
-- **Archiving a chat closes its tiles,** wherever it was archived. Bringing it back doesn't open them again.
+- **A tile closes once what it shows is gone:** archived or deleted, by itself or with its project, or no longer shared
+  with you. Bringing a chat back doesn't open its tile again; a saved set that had it still has it.
 - **On a Pi shared with others,** someone invited to a single project only has no Tiles: the page stands at the top of
   the Pi, which they can't see. Everyone else sees in a tile what they may see elsewhere, and no more.
 - **In two browser tabs,** saved tiles are the same in both. What is open is each tab's own; after a reload it is what

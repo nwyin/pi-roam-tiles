@@ -160,15 +160,6 @@ export function close(desk: Desk, panes: readonly PaneId[], area: Area): Desk {
 	return whole ? closed : laidOut(closed, area);
 }
 
-/** The panes showing one of `places`: a session, a side view of it, a thing seen from it. */
-export const panesIn = (tiles: Desk["tiles"], places: ReadonlySet<WorkspaceId>): readonly PaneId[] =>
-	Object.entries(tiles).flatMap(([pane, tile]) => {
-		// A chat not started yet stays, with the words in it.
-		if (tile.kind === "new") return [];
-		const place = tile.kind === "thing" ? tile.workspace : (tile.session as unknown as WorkspaceId);
-		return places.has(place) ? [pane as PaneId] : [];
-	});
-
 const without = (desk: Desk, panes: readonly PaneId[]): Desk => ({ ...desk, tiles: omit(desk.tiles, panes) });
 
 const omit = (tiles: Desk["tiles"], panes: readonly PaneId[]): Desk["tiles"] =>
@@ -286,6 +277,13 @@ export function atPiece(desk: Desk, pane: PaneId, piece: readonly string[]): Des
 	const tile = desk.tiles[pane];
 	if (tile === undefined || !("piece" in tile) || tile.piece.join("/") === piece.join("/")) return desk;
 	return { ...desk, tiles: { ...desk.tiles, [pane]: { ...tile, piece } } };
+}
+
+/** `desk` with the thing of the tile `pane` seen from `workspace`. */
+export function seenFrom(desk: Desk, pane: PaneId, workspace: WorkspaceId): Desk {
+	const tile = desk.tiles[pane];
+	if (tile?.kind !== "thing" || tile.workspace === workspace) return desk;
+	return { ...desk, tiles: { ...desk.tiles, [pane]: { ...tile, workspace } } };
 }
 
 /** `desk` as it is saved under a name: without the chats not started yet; `null` when nothing is left. */

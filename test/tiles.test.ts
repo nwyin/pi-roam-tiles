@@ -6,7 +6,13 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context, type KindName, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT as context,
+	type KindName,
+	PAGE_SIGN_IN_STORAGE,
+	SIGN_OUT_PATH,
+	type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { WidgetKind } from "@earendil-works/pi-roam/v1/html-widgets";
 import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
@@ -674,7 +680,7 @@ it("shares saved tiles between browser tabs, and says when they weren't stored",
 	});
 });
 
-it("leads to a session's own documents, and says so when a chat is gone", { skip: BROWSER_SKIP }, async () => {
+it("leads to a session's own documents, and closes what is deleted", { skip: BROWSER_SKIP }, async () => {
 	await onTiles(ULTRAWIDE, async ({ b, ids, store, by }) => {
 		const document = {
 			kind: DocumentKind.name,
@@ -688,11 +694,74 @@ it("leads to a session's own documents, and says so when a chat is gone", { skip
 		await b.wait(
 			`document.querySelector('[data-tile="${ids.Alpha}"] [data-coding-things]')?.checkVisibility() === true`,
 		);
+		await pick(b, "Add a tile…", "Plan", "Plan");
+		await names(b, "Alpha,Beta,Gamma,Plan");
 		await store.removeWorkspace({ workspace: ids.Beta! }, context);
-		await b.wait(`${NAMES} === "Alpha,Not available,Gamma"`);
-		assert.equal(await b.evaluate(`${FIELDS}.length`), 2);
-		await b.click(`[data-pane-close="session:${ids.Beta}"]`);
+		await names(b, "Alpha,Gamma,Plan");
+		await store.remove({ workspace: ids.project!, thing: ids.plan as never }, context);
 		await names(b, "Alpha,Gamma");
+	});
+});
+
+it("closes the chats of an archived project, not what lives above it", { skip: BROWSER_SKIP }, async () => {
+	await onTiles(ULTRAWIDE, async ({ b, ids, store }) => {
+		await threeOpen(b, ids);
+		await pick(b, "Add a tile…", "Plan", "Plan");
+		// Listed in the project, as it comes down to it.
+		await pick(b, "Add a tile…", "Roadmap", "Roadmap");
+		await b.click(`[data-pane-tab="session:${ids.Alpha}"]`);
+		await b.click(BAR("New chat in a tile"));
+		await names(b, "Alpha,Beta,Gamma,Plan,Roadmap,New chat");
+		await b.click('[data-tile="new"] [data-message]');
+		await b.call("Input.insertText", { text: "half a thought" });
+		const archive = (archived: boolean) =>
+			store.setArchived({ workspace: ids.project!, parent: ids.pi!, archived }, context);
+		await archive(true);
+		await names(b, "Roadmap");
+		await b.wait(`document.querySelector('[data-tile="${ids.roadmap}"]').textContent.includes("Roadmap")`);
+		await pause(500);
+		assert.equal(await b.evaluate(NAMES), "Roadmap");
+
+		// The unsent words were kept for the project.
+		await archive(false);
+		await b.wait(`document.querySelector('${rowOf(ids.Alpha)}') !== null`);
+		await b.click(rowOf(ids.Alpha));
+		await names(b, "Roadmap,Alpha");
+		await b.wait(`document.querySelector('${BAR("New chat in a tile")}') !== null`);
+		await pause(500);
+		await b.click(BAR("New chat in a tile"));
+		await names(b, "Roadmap,Alpha,New chat");
+		await b.wait(`document.querySelector('[data-tile="new"] [data-message]')?.innerText === "half a thought"`);
+	});
+});
+
+it("starts a chat in a tile that stays", { skip: BROWSER_SKIP }, async () => {
+	await onTiles(ULTRAWIDE, async ({ b, ids }) => {
+		await threeOpen(b, ids);
+		await b.click(BAR("New chat in a tile"));
+		await names(b, "Alpha,Beta,Gamma,New chat");
+		await b.click('[data-tile="new"] [data-message]');
+		await b.call("Input.insertText", { text: "hello" });
+		await b.enter();
+		await b.wait(`document.querySelector('[data-tile="new"]') === null`);
+		await pause(1000);
+		assert.equal(await b.evaluate(`${GROUPS}.length`), 4);
+	});
+});
+
+it("keeps the tiles when the sign-in ends", { skip: BROWSER_SKIP }, async () => {
+	const stored = `Object.entries(localStorage).find(([key]) => key.includes("nwyin.tiles.desk"))?.[1]`;
+	await onTiles(ULTRAWIDE, async ({ b, ids }) => {
+		await threeOpen(b, ids);
+		await b.wait(`${stored}.includes("${ids.Gamma}")`);
+		// As from another device: this page isn't told, everything it holds is refused.
+		const status = await b.evaluate<number>(
+			`fetch("${SIGN_OUT_PATH}", { method: "POST", headers: { Authorization: "Bearer " + sessionStorage.getItem("${PAGE_SIGN_IN_STORAGE}") } }).then((reply) => reply.status)`,
+		);
+		assert.equal(status, 204);
+		await pause(3000);
+		for (const name of ["Alpha", "Beta", "Gamma"])
+			assert.equal(await b.evaluate(`${stored}.includes("session:${ids[name]}")`), true, name);
 	});
 });
 
