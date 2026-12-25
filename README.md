@@ -3,13 +3,7 @@
 Several chats side by side in [Pi Roam](https://pi.dev/roam), with documents, widgets, diffs and terminals in tiles
 between them. Made for wide screens.
 
-[![Tiles for Pi Roam — northern lights over a fjord][cover]][trailer]
-
-**[Watch the 32-second trailer][trailer]** · MP4 · 720p · 6.6 MB. It shows 0.2, where tiles had a page of their own and a
-click added one; from 0.3 on they open where the chat is, by Alt+click.
-
-[cover]: docs/cover.png
-[trailer]: https://github.com/nwyin/pi-roam-tiles/raw/refs/heads/main/docs/tiles-share.mp4
+![Tiles for Pi Roam — northern lights over a fjord](docs/cover.png)
 
 ![Three chats side by side, with a document above a widget beside them](docs/tiles.png)
 
