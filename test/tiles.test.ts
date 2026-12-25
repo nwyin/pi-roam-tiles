@@ -102,7 +102,9 @@ async function onTiles(
 		const thing = (kind: KindName, name: string, input: Record<string, string>) =>
 			store.make({ kind, workspace: project, name, input, by }, context);
 		ids.plan = (await thing(DocumentKind.name, "Plan", { markdown: "# Plan\n\nShip the webshop" })) as never;
-		ids.clock = (await thing(WidgetKind.name, "Clock", { html: "<!doctype html><h1>12:00</h1>" })) as never;
+		ids.clock = (await thing(WidgetKind.name, "Clock", {
+			html: "<!doctype html><h1>12:00</h1><button>Set</button>",
+		})) as never;
 		const top = {
 			kind: DocumentKind.name,
 			workspace: store.pi,
@@ -509,7 +511,7 @@ it("follows Tab, a jump of a screen reader and a press inside a widget", { skip:
 		await loadsLate(b, ids.Beta);
 		assert.equal(await b.evaluate(TYPING_IN), ids.Alpha);
 
-		// Shift+Tab from behind the tiles goes into the last one.
+		// Shift+Tab from behind the tiles goes into the last one: its widget has a button, else Chrome passes it by.
 		await b.evaluate(
 			`document.body.append(Object.assign(document.createElement("button"), { id: "behind" })); document.getElementById("behind").focus()`,
 		);
