@@ -1,7 +1,7 @@
 // The tiles without a page: what opening, dropping, closing and the layouts do to the tree.
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import type { SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { SessionId, ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	groupOf,
 	groupsOf,
@@ -21,6 +21,7 @@ import {
 	MOST_TILES,
 	open,
 	paneOf,
+	panesIn,
 	parseDesk,
 	parseSaved,
 	refit,
@@ -215,6 +216,25 @@ it("keeps one unsent chat per project", () => {
 	assert.equal(panesOf(again.tree!).length, 2);
 	assert.equal(again.focused, paneOf(draft("shop")));
 	assert.equal(panesOf(open(again, draft("other"), LAYOUT, ULTRAWIDE).tree!).length, 3);
+});
+
+it("knows what shows a session: its chat, its side views, its documents", () => {
+	const a = "a" as SessionId;
+	const tiles: readonly Tile[] = [
+		chat("a"),
+		chat("b"),
+		{ kind: "part", session: a, part: "acme.notes.pane", piece: [] },
+		{ kind: "thing", workspace: a as unknown as WorkspaceId, thing: "note" as ThingId, piece: [] },
+		{ kind: "thing", workspace: "shop" as WorkspaceId, thing: "plan" as ThingId, piece: [] },
+		{ kind: "new", place: a as unknown as WorkspaceId },
+	];
+	const desk = Object.fromEntries(tiles.map((tile) => [paneOf(tile), tile]));
+	assert.deepEqual(panesIn(desk, new Set([a as unknown as WorkspaceId])), [
+		at("a"),
+		"part:a:acme.notes.pane",
+		"thing:note",
+	]);
+	assert.deepEqual(panesIn(desk, new Set()), []);
 });
 
 it("uses the tab that shows once another is dropped on it", () => {

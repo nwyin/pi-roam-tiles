@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.1]
+
+- Archiving a chat closes its tile, with the side views and documents of that chat that are open in tiles.
+
 ## [0.2.0]
 
 - **+** also lists the documents, widgets and pages at the top of your Pi, not only those of the project in use.

@@ -1,14 +1,14 @@
+# Tiles
+
+Several chats side by side in [Pi Roam](https://pi.dev/roam), with documents, widgets, diffs and terminals in tiles
+between them. Made for wide screens.
+
 [![Tiles for Pi Roam — northern lights over a fjord][cover]][trailer]
 
 **[Watch the 32-second trailer][trailer]** · MP4 · 720p · 6.6 MB
 
 [cover]: docs/cover.png
 [trailer]: https://github.com/nwyin/pi-roam-tiles/raw/refs/heads/main/docs/tiles-share.mp4
-
-# Tiles
-
-Several chats side by side in [Pi Roam](https://pi.dev/roam), with documents, widgets, diffs and terminals in tiles
-between them. Made for wide screens.
 
 ![Three chats side by side, with a document above a widget beside them](docs/tiles.png)
 
@@ -60,6 +60,7 @@ All can be changed in Pi's keyboard settings.
   saved with `pi.state` stays. Opening or closing another tile in the same row leaves it alone.
 - Twelve tiles at most; past that a new one takes the place of the one in use.
 - Closing a tile closes nothing else: the chat goes on.
+- **Archiving a chat closes its tiles,** wherever it was archived. Bringing it back doesn't open them again.
 - **On a Pi shared with others,** someone invited to a single project only has no Tiles: the page stands at the top of
   the Pi, which they can't see. Everyone else sees in a tile what they may see elsewhere, and no more.
 - **In two browser tabs,** saved tiles are the same in both. What is open is each tab's own; after a reload it is what

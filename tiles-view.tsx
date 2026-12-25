@@ -23,6 +23,7 @@ import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { AddPage, SavedPage } from "./add-page.tsx";
 import { AskingChats } from "./asking.tsx";
 import { Boundary, TileBoundary } from "./boundary.tsx";
+import { CloseArchived } from "./close-archived.tsx";
 import { AddTile, FlipLayout, FullTile, NewChatTile, NextLayout, SavedTiles, Swap, ToFront } from "./commands.ts";
 import {
 	atPiece,
@@ -113,6 +114,10 @@ function Screen({ thing }: ScreenProps) {
 		}),
 		[change, openTile],
 	);
+	const closePanes = useCallback(
+		(panes: readonly PaneId[]) => change((now, room) => close(now, panes, room)),
+		[change],
+	);
 	const place = usePlaceOf(used === undefined ? undefined : desk.tiles[used]);
 	const newChat = () => openTile({ kind: "new", place });
 	const openMenu = useOpenCommandMenu();
@@ -176,6 +181,9 @@ function Screen({ thing }: ScreenProps) {
 					<TileName pane={pane} report={report} tile={tile} />
 				</Boundary>
 			))}
+			<Boundary failed={() => null} waiting={null} what="closing archived chats">
+				<CloseArchived close={closePanes} tiles={desk.tiles} />
+			</Boundary>
 			{narrow ? null : <SidebarOpens open={openTile} self={thing} />}
 			<TilesBar
 				add={openMenu === undefined ? undefined : add}
@@ -215,7 +223,7 @@ function Screen({ thing }: ScreenProps) {
 					<PaneLayout
 						focused={used}
 						onChange={(what) => change((now, room) => edit(now, what, room))}
-						onClose={(which) => change((now, room) => close(now, which, room))}
+						onClose={closePanes}
 						onFocus={(pane) => change((now) => focus(now, pane))}
 						panes={panes}
 						tree={desk.tree}

@@ -696,6 +696,57 @@ it("leads to a session's own documents, and says so when a chat is gone", { skip
 	});
 });
 
+it("closes a chat's tiles once it is archived, here or elsewhere", { skip: BROWSER_SKIP }, async () => {
+	await onTiles(ULTRAWIDE, async ({ b, ids, store, open }) => {
+		await threeOpen(b, ids);
+		await pick(b, "Saved tiles…", "three", "Save these tiles as");
+		await pick(b, "Add a tile…", "Changes", "Changes");
+		await names(b, "Alpha,Beta,Gamma,Changes · Gamma");
+		await b.click(`[data-tile="${ids.Alpha}"] [data-message]`);
+		await b.call("Input.insertText", { text: "half a" });
+
+		// From the sidebar's own menu: its chat and its side view go, and the keyboard stays where it was.
+		await b.evaluate(
+			`document.querySelector('${rowOf(ids.Gamma)}').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 300 }))`,
+		);
+		const item = `[...document.querySelectorAll('[role="menuitem"]')].find((one) => one.textContent === "Archive")`;
+		await b.wait(`${item} !== undefined`);
+		await b.evaluate(`${item}.click()`);
+		await names(b, "Alpha,Beta");
+		assert.equal(await b.evaluate(USED), "Alpha");
+		assert.equal(
+			await b.evaluate(`document.querySelector('[data-tile="${ids.Alpha}"] [data-message]').textContent`),
+			"half a",
+		);
+
+		// By an agent, or on another device; and while the tiles are away.
+		const archive = (name: string, archived: boolean) =>
+			store.setArchived({ workspace: ids[name]!, parent: ids.project!, archived }, context);
+		await archive("Beta", true);
+		await names(b, "Alpha");
+		await b.click(rowOf(ids.Delta));
+		await names(b, "Alpha,Delta");
+		const tiles = await here(b);
+		await open("/?app=pi.coding.app");
+		await b.wait(`document.querySelector("[data-tiles]") === null`);
+		await archive("Delta", true);
+		await open(tiles);
+		await names(b, "Alpha");
+
+		// One brought back stays closed until it is opened; a saved set has it again.
+		await archive("Beta", false);
+		await b.wait(`document.querySelector('${rowOf(ids.Beta)}') !== null`);
+		assert.equal(await b.evaluate(NAMES), "Alpha");
+		await b.click(rowOf(ids.Beta));
+		await names(b, "Alpha,Beta");
+		await pick(b, "Saved tiles…", "three", "three");
+		await names(b, "Alpha,Beta");
+		await archive("Alpha", true);
+		await archive("Beta", true);
+		await b.wait(`document.querySelector("[data-tiles]").textContent.includes("Several chats at once")`);
+	});
+});
+
 it("opens another plugin's rows as tiles, and leaves clicks for a new tab alone", { skip: BROWSER_SKIP }, async () => {
 	await onTiles(ULTRAWIDE, async ({ b, ids }) => {
 		await threeOpen(b, ids);
