@@ -1,0 +1,201 @@
+// The tiles without a page: what opening, dropping, closing and the layouts do to the tree.
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import type { SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { groupOf, groupsOf, type PaneId, type PaneNode, panesOf } from "@earendil-works/pi-roam/v1/web/layout";
+import {
+	close,
+	type Desk,
+	EMPTY,
+	edit,
+	flip,
+	focus,
+	isFull,
+	MOST_TILES,
+	open,
+	paneOf,
+	parseDesk,
+	parseSaved,
+	refit,
+	saveable,
+	swap,
+	type Tile,
+	toFront,
+	toggleFull,
+	withLayout,
+	withSaved,
+} from "../desk.ts";
+import { type Area, gridColumns, type LAYOUTS, sizesOf } from "../layouts.ts";
+
+const ULTRAWIDE: Area = { width: 3200, height: 1300 };
+const chat = (name: string): Tile => ({ kind: "session", session: name as SessionId });
+const at = (name: string) => paneOf(chat(name));
+const LAYOUT = { at: "layout" } as const;
+
+const opened = (names: string, area = ULTRAWIDE, from: Desk = EMPTY) =>
+	[...names].reduce((desk, name) => open(desk, chat(name), LAYOUT, area), from);
+
+/** The tree in letters: a row in brackets, a column in braces, stacked tabs with a plus. */
+function drawn(node: PaneNode | null): string {
+	if (node === null) return "-";
+	if (node.kind === "group") return node.tabs.map((pane) => pane.replace("session:", "")).join("+");
+	const inside = node.children.map(drawn).join(" ");
+	return node.direction === "row" ? `[${inside}]` : `{${inside}}`;
+}
+
+const groupOfTile = (desk: Desk, name: string) => groupOf(desk.tree!, at(name))!.paneGroup;
+
+it("opens chats side by side, the newest last and in use", () => {
+	const desk = opened("abc");
+	assert.equal(drawn(desk.tree), "[a b c]");
+	assert.equal(desk.focused, at("c"));
+	assert.deepEqual(new Set(sizesOf(desk.tree!, ULTRAWIDE).map(({ area }) => Math.round(area.width))), new Set([1067]));
+});
+
+it("never opens a chat twice: it goes to the tile", () => {
+	const desk = open(opened("abc"), chat("a"), LAYOUT, ULTRAWIDE);
+	assert.equal(drawn(desk.tree), "[a b c]");
+	assert.equal(desk.focused, at("a"));
+});
+
+it("lays the same tiles out in each layout", () => {
+	const five = opened("abcde");
+	const look = (layout: (typeof LAYOUTS)[number]) => drawn(withLayout(five, layout, ULTRAWIDE).tree);
+	assert.equal(look("columns"), "[a b c d e]");
+	assert.equal(look("grid"), "{[a b c] [d e]}");
+	assert.equal(look("main"), "[a {b c d e}]");
+	assert.equal(look("spiral"), "[a b {c [d e]}]");
+	assert.equal(gridColumns(4, { width: 1600, height: 1000 }), 2);
+});
+
+it("turns a layout, and turns it back", () => {
+	const main = withLayout(opened("abc"), "main", ULTRAWIDE);
+	assert.equal(drawn(flip(main, ULTRAWIDE).tree), "{a [b c]}");
+	assert.equal(drawn(flip(flip(main, ULTRAWIDE), ULTRAWIDE).tree), drawn(main.tree));
+});
+
+it("wraps columns that have no room, and spreads them out again", () => {
+	const laptop = { width: 1000, height: 900 };
+	const desk = refit(opened("abcd"), laptop);
+	assert.equal(drawn(desk.tree), "{[a b c] d}");
+	assert.equal(drawn(refit(desk, ULTRAWIDE).tree), "[a b c d]");
+});
+
+it("gives a closed tile's room to the others and goes to a neighbour", () => {
+	const desk = close(opened("abc"), [at("c")], ULTRAWIDE);
+	assert.equal(drawn(desk.tree), "[a b]");
+	assert.equal(desk.focused, at("b"));
+	const none = close(desk, [at("a"), at("b")], ULTRAWIDE);
+	assert.deepEqual([none.tree, none.tiles, none.focused], [null, {}, null]);
+});
+
+it("keeps the layout for a drop it can make, and lets go for one it can't", () => {
+	const desk = opened("abc");
+	const between = open(desk, chat("d"), { at: "left", group: groupOfTile(desk, "b") }, ULTRAWIDE);
+	assert.equal(drawn(between.tree), "[a d b c]");
+	assert.equal(between.layout, "columns");
+	const under = open(desk, chat("d"), { at: "bottom", group: groupOfTile(desk, "b") }, ULTRAWIDE);
+	assert.equal(drawn(under.tree), "[a {b d} c]");
+	assert.equal(under.layout, null);
+	// The person's own arrangement stays: a new tile halves the largest one.
+	assert.equal(drawn(open(under, chat("e"), LAYOUT, ULTRAWIDE).tree), "[{a e} {b d} c]");
+	assert.equal(drawn(close(under, [at("a")], ULTRAWIDE).tree), "[{b d} c]");
+	assert.equal(drawn(withLayout(under, "columns", ULTRAWIDE).tree), "[a b d c]");
+});
+
+it("puts a chat dropped on the middle in that tile's place", () => {
+	const desk = open(opened("abc"), chat("d"), { at: "place", pane: at("b") }, ULTRAWIDE);
+	assert.equal(drawn(desk.tree), "[a d c]");
+	assert.equal(desk.tiles[at("b")], undefined);
+	assert.equal(desk.focused, at("d"));
+	// One already open moves there.
+	const moved = open(opened("abc"), chat("c"), { at: "place", pane: at("a") }, ULTRAWIDE);
+	assert.equal(drawn(moved.tree), "[c b]");
+	assert.deepEqual(Object.keys(moved.tiles).sort(), [at("b"), at("c")].sort());
+	const same = open(opened("abc"), chat("a"), { at: "place", pane: at("a") }, ULTRAWIDE);
+	assert.equal(drawn(same.tree), "[a b c]");
+});
+
+it("moves a tile dragged by its tab, and stacks one dropped on another's tabs", () => {
+	const desk = opened("abc");
+	const c = groupOfTile(desk, "c");
+	const moved = edit(desk, { kind: "split", pane: at("a"), paneGroup: c, edge: "right" }, ULTRAWIDE);
+	assert.equal(drawn(moved.tree), "[b c a]");
+	assert.equal(moved.layout, "columns");
+	const stacked = edit(desk, { kind: "move", pane: at("a"), paneGroup: c, before: null }, ULTRAWIDE);
+	assert.equal(drawn(stacked.tree), "[b c+a]");
+	const [b, both] = groupsOf(stacked.tree!);
+	assert.equal(sizesOf(stacked.tree!, ULTRAWIDE)[0]!.area.width, ULTRAWIDE.width / 2);
+	assert.deepEqual([b!.tabs.length, both!.active], [1, at("a")]);
+});
+
+it("remembers how large the main tile was made", () => {
+	const main = withLayout(opened("abc"), "main", ULTRAWIDE);
+	const [first, second] = groupsOf(main.tree!);
+	const wide = edit(
+		main,
+		{ kind: "resize", direction: "row", first: first!.paneGroup, second: second!.paneGroup, share: 0.7 },
+		ULTRAWIDE,
+	);
+	assert.equal(wide.mainShare.toFixed(2), "0.70");
+	assert.equal(refit(wide, { width: 900, height: 700 }), wide, "a divider moved by hand is left alone");
+	const more = open(wide, chat("d"), LAYOUT, ULTRAWIDE);
+	assert.equal(Math.round(sizesOf(more.tree!, ULTRAWIDE)[0]!.area.width), 2240);
+});
+
+it("changes places with a neighbour and with the first", () => {
+	const desk = opened("abc");
+	assert.equal(drawn(swap(desk, "left").tree), "[a c b]");
+	assert.equal(swap(desk, "right"), desk);
+	assert.equal(drawn(toFront(desk).tree), "[c b a]");
+	assert.equal(toFront(desk).focused, at("c"));
+});
+
+it("fills the desk with one tile until another is gone to", () => {
+	const full = toggleFull(opened("abc"));
+	assert.equal(isFull(full), true);
+	assert.equal(isFull(toggleFull(full)), false);
+	assert.equal(isFull(focus(full, at("a"))), false);
+	assert.equal(isFull(open(full, chat("d"), LAYOUT, ULTRAWIDE)), false);
+});
+
+it("past the most tiles, takes the place of the one in use", () => {
+	const names = "abcdefghijkl";
+	assert.equal(names.length, MOST_TILES);
+	const desk = open(focus(opened(names), at("b")), chat("z"), LAYOUT, ULTRAWIDE);
+	assert.equal(panesOf(desk.tree!).length, MOST_TILES);
+	assert.equal(desk.tiles[at("b")], undefined);
+	assert.equal(desk.focused, at("z"));
+});
+
+it("reads back what it stored, and drops what it can't read", () => {
+	const draft: Tile = { kind: "new", key: "1", place: "pi" as WorkspaceId };
+	const desk = open(opened("ab"), draft, LAYOUT, ULTRAWIDE);
+	assert.deepEqual(parseDesk(JSON.parse(JSON.stringify(desk))), desk);
+	for (const bad of [undefined, null, 3, "x"]) assert.equal(parseDesk(bad), undefined);
+	const { [at("a")]: _gone, ...tiles } = desk.tiles;
+	const damaged = parseDesk({ ...desk, tiles, layout: "no such", mainShare: "wide" })!;
+	assert.deepEqual(panesOf(damaged.tree!), [at("b"), paneOf(draft)]);
+	assert.deepEqual([damaged.layout, damaged.mainShare], [EMPTY.layout, EMPTY.mainShare]);
+	assert.equal(parseDesk({ tree: { kind: "nonsense" } })!.tree, null);
+});
+
+it("saves a desk under a name, without the chats not started", () => {
+	const draft: Tile = { kind: "new", key: "1", place: "pi" as WorkspaceId };
+	const desk = saveable(open(opened("ab"), draft, LAYOUT, ULTRAWIDE), ULTRAWIDE)!;
+	assert.equal(drawn(desk.tree), "[a b]");
+	assert.equal(saveable(open(EMPTY, draft, LAYOUT, ULTRAWIDE), ULTRAWIDE), null);
+	const saved = withSaved(withSaved(withSaved([], "one", desk), "two", desk), "one", opened("c"));
+	assert.deepEqual(
+		saved.map(({ name, desk }) => `${name} ${drawn(desk.tree)}`),
+		["one c", "two [a b]"],
+	);
+	assert.deepEqual(parseSaved(JSON.parse(JSON.stringify(saved))), saved);
+	assert.deepEqual(parseSaved([{ name: "", desk }, null, { name: "x", desk: 1 }]), []);
+});
+
+it("knows a pane by what it shows", () => {
+	const part: Tile = { kind: "part", session: "a" as SessionId, part: "acme.notes.pane", piece: ["x"] };
+	assert.notEqual(paneOf(part), at("a"));
+	assert.equal(paneOf({ ...part, piece: [] }), "part:a:acme.notes.pane" as PaneId);
+});

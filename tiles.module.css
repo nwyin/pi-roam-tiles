@@ -1,0 +1,124 @@
+.screen {
+	block-size: 100%;
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-block-size: 0;
+	min-inline-size: 0;
+}
+
+.bar {
+	align-items: center;
+	display: flex;
+	flex: none;
+	gap: var(--semantic-dimension-space-gap-small);
+	justify-content: space-between;
+	padding-block-end: var(--semantic-dimension-space-padding-small);
+}
+
+.group {
+	align-items: center;
+	display: flex;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.group:last-child {
+	margin-inline-start: auto;
+}
+
+.button[aria-pressed="true"] {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+.desk {
+	display: flex;
+	flex: 1;
+	min-block-size: 0;
+	min-inline-size: 0;
+	position: relative;
+}
+
+.desk > [data-pane-layout] {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.empty {
+	margin: auto;
+}
+
+/* The tile in use, among the grid's own groups: never a group of a session's grid inside a tile. */
+.desk [data-pane-group][data-focused]:not([data-pane-group] [data-pane-group])::after {
+	border: 1px solid var(--semantic-color-border-information);
+	content: "";
+	inset: 0;
+	pointer-events: none;
+	position: absolute;
+	z-index: 5;
+}
+
+.desk [data-pane-group]:not([data-pane-group] [data-pane-group]) {
+	position: relative;
+}
+
+.session,
+.view,
+.start {
+	block-size: 100%;
+	display: flex;
+	flex-direction: column;
+	min-block-size: 0;
+	min-inline-size: 0;
+}
+
+/* As a session's area shows its side views: the grid's own inset, which a view that fills its pane takes back. */
+.view {
+	box-sizing: border-box;
+	overflow: auto;
+	padding: var(--semantic-dimension-space-padding-small) var(--pane-inset, 0px);
+}
+
+.start {
+	justify-content: center;
+	overflow: auto;
+	padding: var(--semantic-dimension-space-padding-large);
+}
+
+/* The tile's own tab names the session: its header would say it again, unless a plugin put something there. */
+.session [data-coding-session] > div:has(> [data-coding-session-header]):not(:has([data-coding-header-item])) {
+	display: none;
+}
+
+/* Pi Roam's own styles are weighed anew for everything on the page at each key pressed: about 45 ms for one very long
+   chat, and as much again for each one beside it. What is scrolled out of sight is left out of that, at its last
+   height, so four long chats type as one does. */
+.session [data-transcript-markdown] > * > * {
+	contain-intrinsic-size: auto 6rem;
+	content-visibility: auto;
+}
+
+.needsYou {
+	background: var(--semantic-color-icon-warning);
+	block-size: 8px;
+	border-radius: 50%;
+	display: inline-block;
+	inline-size: 8px;
+}
+
+.drop {
+	background: color-mix(in srgb, var(--semantic-color-border-information) 18%, transparent);
+	border: 2px solid var(--semantic-color-border-information);
+	pointer-events: none;
+	position: absolute;
+	z-index: 6;
+}
+
+.open[aria-current] {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+/* The button stands above the tree, and in every tab of a sidebar that has some: the tree's own row would be a second
+   way to the same page. A thing's row only: a place's item holds the rows below it. */
+[data-coding-item]:not([data-coding-item-of]):has([data-tiles-kind]) {
+	display: none;
+}

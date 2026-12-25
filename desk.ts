@@ -1,0 +1,330 @@
+// The tiles a person has open, and what a move does to them. A desk is plain JSON: a pane tree, what each pane shows,
+// and the layout that keeps the tree in shape. The layout lets go (`layout: null`) once the person builds an arrangement
+// it can't make, and takes over again when they pick one. Pure functions; nothing here knows the page.
+import type { SessionId, ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import {
+	activatePane,
+	applyPaneEdit,
+	closePanes,
+	groupOf,
+	groupsOf,
+	keepPanes,
+	neighbourOf,
+	type PaneDirection,
+	type PaneEdge,
+	type PaneEdit,
+	type PaneGroupId,
+	type PaneId,
+	type PaneNode,
+	panesOf,
+	paneTree,
+	parsePaneTree,
+	replacePane,
+	splitPane,
+	zoomedGroup,
+	zoomPane,
+} from "@earendil-works/pi-roam/v1/web/layout";
+import { type Area, arrange, clampShare, LAYOUTS, type Layout, MAIN_SHARE, sizesOf } from "./layouts.ts";
+
+export type Tile =
+	| { readonly kind: "session"; readonly session: SessionId }
+	/** A document, a widget, a board: seen from `workspace`, at its own `piece`. */
+	| {
+			readonly kind: "thing";
+			readonly workspace: WorkspaceId;
+			readonly thing: ThingId;
+			readonly piece: readonly string[];
+	  }
+	/** One of a session's side views (its diff, its terminals) without its chat. */
+	| { readonly kind: "part"; readonly session: SessionId; readonly part: string; readonly piece: readonly string[] }
+	/** A chat not started yet, to be made in `place`. */
+	| { readonly kind: "new"; readonly key: string; readonly place: WorkspaceId };
+
+export type Desk = {
+	/** `null`: nothing open. */
+	readonly tree: PaneNode | null;
+	readonly tiles: Readonly<Record<PaneId, Tile>>;
+	readonly focused: PaneId | null;
+	/** The layout keeping the tree in shape; `null`: the person's own arrangement. */
+	readonly layout: Layout | null;
+	readonly flipped: boolean;
+	readonly mainShare: number;
+	/** Whether a divider was moved since the layout was last laid out. */
+	readonly resized: boolean;
+};
+
+export const EMPTY: Desk = {
+	tree: null,
+	tiles: {},
+	focused: null,
+	layout: "columns",
+	flipped: false,
+	mainShare: MAIN_SHARE,
+	resized: false,
+};
+
+/** Past it, a new tile takes the place of the one in use. */
+export const MOST_TILES = 12;
+
+export function paneOf(tile: Tile): PaneId {
+	switch (tile.kind) {
+		case "session":
+			return `session:${tile.session}` as PaneId;
+		case "thing":
+			return `thing:${tile.thing}` as PaneId;
+		case "part":
+			return `part:${tile.session}:${tile.part}` as PaneId;
+		case "new":
+			return `new:${tile.key}` as PaneId;
+	}
+}
+
+/** Where a tile opens: where the layout puts it, on a side of a tile, or in a tile's place. */
+export type Where =
+	| { readonly at: "layout" }
+	| { readonly at: PaneEdge; readonly group: PaneGroupId }
+	| { readonly at: "place"; readonly pane: PaneId };
+
+/** `desk` with `tile` open and in use; one open already is only gone to, or moved where a drop says. */
+export function open(desk: Desk, tile: Tile, where: Where, area: Area): Desk {
+	const pane = paneOf(tile);
+	const { tree } = desk;
+	const known = desk.tiles[pane];
+	const tiles = { ...desk.tiles, [pane]: known ?? tile };
+	if (tree === null) return { ...desk, tree: paneTree([pane]), tiles, focused: pane, resized: false };
+	if (known !== undefined && where.at === "layout") return focus(desk, pane);
+	const full = known === undefined && panesOf(tree).length >= MOST_TILES;
+	const target: Where = full && where.at !== "place" ? { at: "place", pane: usedOf(desk)! } : where;
+	if (target.at === "place") {
+		if (target.pane === pane || groupOf(tree, target.pane) === undefined) return focus(desk, pane);
+		const next = replacePane(tree, target.pane, pane);
+		const placed = { ...without(desk, [target.pane]), tree: next, tiles: omit(tiles, [target.pane]) };
+		const kept = groupsOf(next).length === groupsOf(tree).length;
+		return focus(kept ? placed : laidOut(placed, area), pane);
+	}
+	if (target.at !== "layout") {
+		const next = splitOff(tree, pane, target.group, target.at);
+		return focus(shaped({ ...desk, tree: next, tiles }, area), pane);
+	}
+	if (desk.layout !== null) {
+		const last = groupsOf(tree).at(-1)!.paneGroup;
+		return focus(laidOut({ ...desk, tree: splitOff(tree, pane, last, "right"), tiles }, area), pane);
+	}
+	// The person's own arrangement: only the largest tile gives room.
+	const largest = sizesOf(tree, area).reduce((best, each) => (room(each.area) > room(best.area) ? each : best));
+	const edge = largest.area.width >= largest.area.height ? "right" : "bottom";
+	return focus({ ...desk, tree: splitOff(tree, pane, largest.group.paneGroup, edge), tiles }, pane);
+}
+
+const room = ({ width, height }: Area) => width * height;
+
+/** `tree` with `pane`, new to it or not, in a group of its own on the `edge` side of `group`. */
+function splitOff(tree: PaneNode, pane: PaneId, group: PaneGroupId, edge: PaneEdge): PaneNode {
+	const held = groupOf(tree, pane) !== undefined;
+	return splitPane(held ? tree : withTab(tree, group, pane), pane, group, edge);
+}
+
+function withTab(node: PaneNode, group: PaneGroupId, pane: PaneId): PaneNode {
+	if (node.kind === "split") return { ...node, children: node.children.map((each) => withTab(each, group, pane)) };
+	return node.paneGroup === group ? { ...node, tabs: [...node.tabs, pane] } : node;
+}
+
+/** `desk` with `pane` in use, in front of its group; a full-screen tile gives way to another. */
+export function focus(desk: Desk, pane: PaneId): Desk {
+	if (desk.tree === null || groupOf(desk.tree, pane) === undefined) return desk;
+	const zoomed = zoomedGroup(desk.tree);
+	const shown = zoomed === undefined || zoomed.tabs.includes(pane) ? desk.tree : zoomPane(desk.tree, null);
+	const front = groupOf(shown, pane)!.active === pane;
+	if (front && shown === desk.tree && desk.focused === pane) return desk;
+	return { ...desk, tree: front ? shown : activatePane(shown, pane), focused: pane };
+}
+
+export function close(desk: Desk, panes: readonly PaneId[], area: Area): Desk {
+	if (desk.tree === null) return desk;
+	const used = usedOf(desk);
+	const { tree, focus: next } = closePanes(desk.tree, [...panes], used);
+	const left = without(desk, panes);
+	if (panesOf(tree).length === 0) return { ...left, tree: null, focused: null, resized: false };
+	const focused = next ?? groupsOf(tree)[0]!.active;
+	const closed = { ...left, tree, focused };
+	const whole = groupsOf(tree).length === groupsOf(desk.tree).length;
+	return whole ? closed : laidOut(closed, area);
+}
+
+const without = (desk: Desk, panes: readonly PaneId[]): Desk => ({ ...desk, tiles: omit(desk.tiles, panes) });
+
+const omit = (tiles: Desk["tiles"], panes: readonly PaneId[]): Desk["tiles"] =>
+	Object.fromEntries(Object.entries(tiles).filter(([pane]) => !panes.includes(pane as PaneId)));
+
+/** The tile in use: the focused one, else the first. */
+export function usedOf(desk: Desk): PaneId | undefined {
+	if (desk.tree === null) return undefined;
+	if (desk.focused !== null && groupOf(desk.tree, desk.focused) !== undefined) return desk.focused;
+	return panesOf(desk.tree)[0];
+}
+
+/** What the person did to the grid itself: a tab shown, a drag, a divider. */
+export function edit(desk: Desk, change: PaneEdit, area: Area): Desk {
+	if (desk.tree === null) return desk;
+	const tree = applyPaneEdit(desk.tree, change);
+	if (tree === desk.tree) return desk;
+	const next = { ...desk, tree };
+	switch (change.kind) {
+		case "resize": {
+			const share = desk.layout === "main" && tree.kind === "split" ? tree.sizes[0]! : desk.mainShare;
+			return { ...next, resized: true, mainShare: clampShare(share) };
+		}
+		case "split":
+			return shaped(next, area);
+		case "move":
+			return groupsOf(tree).length === groupsOf(desk.tree).length ? next : laidOut(next, area);
+		default:
+			return next;
+	}
+}
+
+/** `desk` laid out again by its layout (the person's own arrangement: as it is). */
+export function laidOut(desk: Desk, area: Area): Desk {
+	const { tree, layout, flipped, mainShare } = desk;
+	if (tree === null || layout === null) return desk;
+	return { ...desk, tree: arrange(groupsOf(tree), { layout, flipped, mainShare }, area), resized: false };
+}
+
+/** After a tile was dropped somewhere: still the layout's where the layout makes the same splits, else the person's own. */
+function shaped(desk: Desk, area: Area): Desk {
+	const again = laidOut(desk, area);
+	return shapeOf(again.tree) === shapeOf(desk.tree) ? again : { ...desk, layout: null, resized: true };
+}
+
+function shapeOf(node: PaneNode | null): string {
+	if (node === null) return "";
+	return node.kind === "group" ? node.paneGroup : `${node.direction}(${node.children.map(shapeOf).join()})`;
+}
+
+/** `desk` in another room: laid out anew where the layout answers otherwise there and no divider was moved. */
+export function refit(desk: Desk, area: Area): Desk {
+	if (desk.resized) return desk;
+	const again = laidOut(desk, area);
+	return shapeOf(again.tree) === shapeOf(desk.tree) ? desk : again;
+}
+
+export const withLayout = (desk: Desk, layout: Layout, area: Area): Desk =>
+	laidOut({ ...desk, layout, tree: unzoomed(desk.tree) }, area);
+
+export const nextLayout = (layout: Layout | null): Layout =>
+	LAYOUTS[layout === null ? 0 : (LAYOUTS.indexOf(layout) + 1) % LAYOUTS.length]!;
+
+export function flip(desk: Desk, area: Area): Desk {
+	const turned = { ...desk, flipped: !desk.flipped, tree: unzoomed(desk.tree) };
+	return desk.layout === null ? { ...desk, tree: turned.tree && turnTree(turned.tree) } : laidOut(turned, area);
+}
+
+function turnTree(node: PaneNode): PaneNode {
+	if (node.kind === "group") return node;
+	return { ...node, direction: node.direction === "row" ? "column" : "row", children: node.children.map(turnTree) };
+}
+
+const unzoomed = (tree: PaneNode | null) => (tree === null ? null : zoomPane(tree, null));
+
+/** The group of the tile in use changes places with its neighbour. */
+export function swap(desk: Desk, direction: PaneDirection): Desk {
+	const used = usedOf(desk);
+	if (desk.tree === null || used === undefined) return desk;
+	const other = neighbourOf(desk.tree, used, direction);
+	return other === undefined ? desk : swapGroups(desk, groupOf(desk.tree, used)!.paneGroup, other.paneGroup);
+}
+
+/** The group of the tile in use changes places with the first: the large one of `main`. */
+export function toFront(desk: Desk): Desk {
+	const used = usedOf(desk);
+	if (desk.tree === null || used === undefined) return desk;
+	return swapGroups(desk, groupOf(desk.tree, used)!.paneGroup, groupsOf(desk.tree)[0]!.paneGroup);
+}
+
+function swapGroups(desk: Desk, one: PaneGroupId, other: PaneGroupId): Desk {
+	if (one === other || desk.tree === null) return desk;
+	const groups = new Map(groupsOf(desk.tree).map((group) => [group.paneGroup, group]));
+	const swapped = (node: PaneNode): PaneNode => {
+		if (node.kind === "split") return { ...node, children: node.children.map(swapped) };
+		if (node.paneGroup === one) return groups.get(other)!;
+		return node.paneGroup === other ? groups.get(one)! : node;
+	};
+	return { ...desk, tree: swapped(desk.tree) };
+}
+
+export function toggleFull(desk: Desk): Desk {
+	const used = usedOf(desk);
+	if (desk.tree === null || used === undefined) return desk;
+	return { ...desk, tree: zoomPane(desk.tree, zoomedGroup(desk.tree) === undefined ? used : null) };
+}
+
+export const isFull = (desk: Desk): boolean => desk.tree !== null && zoomedGroup(desk.tree) !== undefined;
+
+/** `desk` with the tile `pane` moved inside itself: a document at another heading, a diff at another file. */
+export function atPiece(desk: Desk, pane: PaneId, piece: readonly string[]): Desk {
+	const tile = desk.tiles[pane];
+	if (tile === undefined || !("piece" in tile) || tile.piece.join("/") === piece.join("/")) return desk;
+	return { ...desk, tiles: { ...desk.tiles, [pane]: { ...tile, piece } } };
+}
+
+/** `desk` as it is saved under a name: without the chats not started yet; `null` when nothing is left. */
+export function saveable(desk: Desk, area: Area): Desk | null {
+	const drafts = Object.entries(desk.tiles).flatMap(([pane, { kind }]) => (kind === "new" ? [pane as PaneId] : []));
+	const kept = drafts.length === 0 ? desk : close(desk, drafts, area);
+	return kept.tree === null ? null : { ...kept, tree: unzoomed(kept.tree) };
+}
+
+/** A desk read back from the browser's storage, whatever wrote it: only panes whose tile reads back are kept. */
+export function parseDesk(value: unknown): Desk | undefined {
+	if (typeof value !== "object" || value === null) return undefined;
+	const { tree, tiles, focused, layout, flipped, mainShare, resized } = value as Record<string, unknown>;
+	const read: Record<PaneId, Tile> = {};
+	if (typeof tiles === "object" && tiles !== null)
+		for (const [pane, stored] of Object.entries(tiles)) {
+			const tile = parseTile(stored);
+			if (tile !== undefined && paneOf(tile) === pane) read[pane as PaneId] = tile;
+		}
+	const parsed = tree === null ? undefined : parsePaneTree(tree);
+	const kept = parsed === undefined ? null : keepPanes(parsed, (pane) => Object.hasOwn(read, pane));
+	const panes = new Set(kept === null ? [] : panesOf(kept));
+	return {
+		tree: panes.size === 0 ? null : kept,
+		tiles: Object.fromEntries(Object.entries(read).filter(([pane]) => panes.has(pane as PaneId))),
+		focused: typeof focused === "string" && panes.has(focused as PaneId) ? (focused as PaneId) : null,
+		layout: layout === null ? null : (LAYOUTS.find((each) => each === layout) ?? EMPTY.layout),
+		flipped: flipped === true,
+		mainShare: typeof mainShare === "number" && Number.isFinite(mainShare) ? clampShare(mainShare) : MAIN_SHARE,
+		resized: resized === true,
+	};
+}
+
+function parseTile(value: unknown): Tile | undefined {
+	if (typeof value !== "object" || value === null) return undefined;
+	const { kind, session, workspace, thing, part, piece, key, place } = value as Record<string, unknown>;
+	const id = (one: unknown): one is string => typeof one === "string" && one !== "";
+	const segments = Array.isArray(piece) && piece.every((each) => typeof each === "string") ? piece : [];
+	if (kind === "session" && id(session)) return { kind, session: session as SessionId };
+	if (kind === "thing" && id(workspace) && id(thing))
+		return { kind, workspace: workspace as WorkspaceId, thing: thing as ThingId, piece: segments };
+	if (kind === "part" && id(session) && id(part))
+		return { kind, session: session as SessionId, part, piece: segments };
+	if (kind === "new" && id(key) && id(place)) return { kind, key, place: place as WorkspaceId };
+	return undefined;
+}
+
+/** Desks kept by name, the newest first. */
+export type SavedDesk = { readonly name: string; readonly desk: Desk };
+
+export const withSaved = (saved: readonly SavedDesk[], name: string, desk: Desk): readonly SavedDesk[] => [
+	{ name, desk },
+	...saved.filter((each) => each.name !== name),
+];
+
+export function parseSaved(value: unknown): readonly SavedDesk[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	return value.flatMap((each) => {
+		const { name, desk } = (each ?? {}) as Record<string, unknown>;
+		const read = parseDesk(desk);
+		return typeof name === "string" && name !== "" && read?.tree ? [{ name, desk: read }] : [];
+	});
+}
