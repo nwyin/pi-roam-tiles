@@ -24,7 +24,7 @@ import {
 	zoomedGroup,
 	zoomPane,
 } from "@earendil-works/pi-roam/v1/web/layout";
-import { type Area, arrange, clampShare, LAYOUTS, type Layout, MAIN_SHARE, sizesOf } from "./layouts.ts";
+import { type Area, arrange, clampShare, fits, LAYOUTS, type Layout, MAIN_SHARE, sizesOf } from "./layouts.ts";
 
 export type Tile =
 	| { readonly kind: "session"; readonly session: SessionId }
@@ -37,8 +37,8 @@ export type Tile =
 	  }
 	/** One of a session's side views (its diff, its terminals) without its chat. */
 	| { readonly kind: "part"; readonly session: SessionId; readonly part: string; readonly piece: readonly string[] }
-	/** A chat not started yet, to be made in `place`. */
-	| { readonly kind: "new"; readonly key: string; readonly place: WorkspaceId };
+	/** A chat not started yet, to be made in `place`: one per place, as Pi Roam keeps one unsent message for each. */
+	| { readonly kind: "new"; readonly place: WorkspaceId };
 
 export type Desk = {
 	/** `null`: nothing open. */
@@ -75,7 +75,7 @@ export function paneOf(tile: Tile): PaneId {
 		case "part":
 			return `part:${tile.session}:${tile.part}` as PaneId;
 		case "new":
-			return `new:${tile.key}` as PaneId;
+			return `new:${tile.place}` as PaneId;
 	}
 }
 
@@ -108,13 +108,22 @@ export function open(desk: Desk, tile: Tile, where: Where, area: Area): Desk {
 	}
 	if (desk.layout !== null) {
 		const last = groupsOf(tree).at(-1)!.paneGroup;
-		return focus(laidOut({ ...desk, tree: splitOff(tree, pane, last, "right"), tiles }, area), pane);
+		const laid = laidOut({ ...desk, tree: splitOff(tree, pane, last, "right"), tiles }, area);
+		return focus(fits(laid.tree!, area) ? laid : stacked(desk, pane, tiles), pane);
 	}
 	// The person's own arrangement: only the largest tile gives room.
 	const largest = sizesOf(tree, area).reduce((best, each) => (room(each.area) > room(best.area) ? each : best));
 	const edge = largest.area.width >= largest.area.height ? "right" : "bottom";
-	return focus({ ...desk, tree: splitOff(tree, pane, largest.group.paneGroup, edge), tiles }, pane);
+	const split = splitOff(tree, pane, largest.group.paneGroup, edge);
+	return focus(fits(split, area) ? { ...desk, tree: split, tiles } : stacked(desk, pane, tiles), pane);
 }
+
+/** Where one more tile would leave too little of each to use, it opens as a tab on the one in use. */
+const stacked = (desk: Desk, pane: PaneId, tiles: Desk["tiles"]): Desk => ({
+	...desk,
+	tree: withTab(desk.tree!, groupOf(desk.tree!, usedOf(desk)!)!.paneGroup, pane),
+	tiles,
+});
 
 const room = ({ width, height }: Area) => width * height;
 
@@ -156,11 +165,14 @@ const without = (desk: Desk, panes: readonly PaneId[]): Desk => ({ ...desk, tile
 const omit = (tiles: Desk["tiles"], panes: readonly PaneId[]): Desk["tiles"] =>
 	Object.fromEntries(Object.entries(tiles).filter(([pane]) => !panes.includes(pane as PaneId)));
 
-/** The tile in use: the focused one, else the first. */
+/**
+ * The tile in use, always one that shows: the one filling the page, else the front one of the focused tile's group (a
+ * tab dropped on it is in front now), else the first.
+ */
 export function usedOf(desk: Desk): PaneId | undefined {
 	if (desk.tree === null) return undefined;
-	if (desk.focused !== null && groupOf(desk.tree, desk.focused) !== undefined) return desk.focused;
-	return panesOf(desk.tree)[0];
+	const focused = desk.focused === null ? undefined : groupOf(desk.tree, desk.focused);
+	return (zoomedGroup(desk.tree) ?? focused ?? groupsOf(desk.tree)[0])?.active ?? undefined;
 }
 
 /** What the person did to the grid itself: a tab shown, a drag, a divider. */
@@ -274,6 +286,24 @@ export function saveable(desk: Desk, area: Area): Desk | null {
 	return kept.tree === null ? null : { ...kept, tree: unzoomed(kept.tree) };
 }
 
+/** More than any desk has: what is larger was not written here, and reading it could exhaust the stack. */
+const MOST_NODES = 100;
+const DEEPEST = 30;
+
+function readable(tree: unknown): boolean {
+	const left: { readonly node: unknown; readonly depth: number }[] = [{ node: tree, depth: 1 }];
+	for (let seen = 1; left.length > 0; seen++) {
+		const { node, depth } = left.pop()!;
+		if (seen > MOST_NODES || depth > DEEPEST) return false;
+		const { children, tabs } = (node ?? {}) as Record<string, unknown>;
+		if (Array.isArray(tabs) && tabs.length > MOST_NODES) return false;
+		if (!Array.isArray(children)) continue;
+		if (children.length > MOST_NODES) return false;
+		for (const child of children) left.push({ node: child, depth: depth + 1 });
+	}
+	return true;
+}
+
 /** A desk read back from the browser's storage, whatever wrote it: only panes whose tile reads back are kept. */
 export function parseDesk(value: unknown): Desk | undefined {
 	if (typeof value !== "object" || value === null) return undefined;
@@ -284,8 +314,15 @@ export function parseDesk(value: unknown): Desk | undefined {
 			const tile = parseTile(stored);
 			if (tile !== undefined && paneOf(tile) === pane) read[pane as PaneId] = tile;
 		}
-	const parsed = tree === null ? undefined : parsePaneTree(tree);
-	const kept = parsed === undefined ? null : keepPanes(parsed, (pane) => Object.hasOwn(read, pane));
+	const parsed = readable(tree) ? parsePaneTree(tree) : undefined;
+	const known = new Set(
+		parsed === undefined
+			? []
+			: panesOf(parsed)
+					.filter((pane) => Object.hasOwn(read, pane))
+					.slice(0, MOST_TILES),
+	);
+	const kept = parsed === undefined ? null : keepPanes(parsed, (pane) => known.has(pane));
 	const panes = new Set(kept === null ? [] : panesOf(kept));
 	return {
 		tree: panes.size === 0 ? null : kept,
@@ -300,7 +337,7 @@ export function parseDesk(value: unknown): Desk | undefined {
 
 function parseTile(value: unknown): Tile | undefined {
 	if (typeof value !== "object" || value === null) return undefined;
-	const { kind, session, workspace, thing, part, piece, key, place } = value as Record<string, unknown>;
+	const { kind, session, workspace, thing, part, piece, place } = value as Record<string, unknown>;
 	const id = (one: unknown): one is string => typeof one === "string" && one !== "";
 	const segments = Array.isArray(piece) && piece.every((each) => typeof each === "string") ? piece : [];
 	if (kind === "session" && id(session)) return { kind, session: session as SessionId };
@@ -308,7 +345,8 @@ function parseTile(value: unknown): Tile | undefined {
 		return { kind, workspace: workspace as WorkspaceId, thing: thing as ThingId, piece: segments };
 	if (kind === "part" && id(session) && id(part))
 		return { kind, session: session as SessionId, part, piece: segments };
-	if (kind === "new" && id(key) && id(place)) return { kind, key, place: place as WorkspaceId };
+	// The place may be the Pi itself, whose id is empty.
+	if (kind === "new" && typeof place === "string") return { kind, place: place as WorkspaceId };
 	return undefined;
 }
 
@@ -322,9 +360,12 @@ export const withSaved = (saved: readonly SavedDesk[], name: string, desk: Desk)
 
 export function parseSaved(value: unknown): readonly SavedDesk[] | undefined {
 	if (!Array.isArray(value)) return undefined;
+	const names = new Set<unknown>();
 	return value.flatMap((each) => {
 		const { name, desk } = (each ?? {}) as Record<string, unknown>;
 		const read = parseDesk(desk);
-		return typeof name === "string" && name !== "" && read?.tree ? [{ name, desk: read }] : [];
+		if (typeof name !== "string" || name === "" || names.has(name) || !read?.tree) return [];
+		names.add(name);
+		return [{ name, desk: read }];
 	});
 }

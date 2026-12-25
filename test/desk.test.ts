@@ -2,7 +2,14 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { groupOf, groupsOf, type PaneId, type PaneNode, panesOf } from "@earendil-works/pi-roam/v1/web/layout";
+import {
+	groupOf,
+	groupsOf,
+	type PaneId,
+	type PaneNode,
+	panesOf,
+	paneTree,
+} from "@earendil-works/pi-roam/v1/web/layout";
 import {
 	close,
 	type Desk,
@@ -22,10 +29,11 @@ import {
 	type Tile,
 	toFront,
 	toggleFull,
+	usedOf,
 	withLayout,
 	withSaved,
 } from "../desk.ts";
-import { type Area, gridColumns, type LAYOUTS, sizesOf } from "../layouts.ts";
+import { type Area, gridColumns, LAYOUTS, sizesOf } from "../layouts.ts";
 
 const ULTRAWIDE: Area = { width: 3200, height: 1300 };
 const chat = (name: string): Tile => ({ kind: "session", session: name as SessionId });
@@ -169,7 +177,7 @@ it("past the most tiles, takes the place of the one in use", () => {
 });
 
 it("reads back what it stored, and drops what it can't read", () => {
-	const draft: Tile = { kind: "new", key: "1", place: "pi" as WorkspaceId };
+	const draft: Tile = { kind: "new", place: "pi" as WorkspaceId };
 	const desk = open(opened("ab"), draft, LAYOUT, ULTRAWIDE);
 	assert.deepEqual(parseDesk(JSON.parse(JSON.stringify(desk))), desk);
 	for (const bad of [undefined, null, 3, "x"]) assert.equal(parseDesk(bad), undefined);
@@ -181,7 +189,7 @@ it("reads back what it stored, and drops what it can't read", () => {
 });
 
 it("saves a desk under a name, without the chats not started", () => {
-	const draft: Tile = { kind: "new", key: "1", place: "pi" as WorkspaceId };
+	const draft: Tile = { kind: "new", place: "pi" as WorkspaceId };
 	const desk = saveable(open(opened("ab"), draft, LAYOUT, ULTRAWIDE), ULTRAWIDE)!;
 	assert.equal(drawn(desk.tree), "[a b]");
 	assert.equal(saveable(open(EMPTY, draft, LAYOUT, ULTRAWIDE), ULTRAWIDE), null);
@@ -198,4 +206,98 @@ it("knows a pane by what it shows", () => {
 	const part: Tile = { kind: "part", session: "a" as SessionId, part: "acme.notes.pane", piece: ["x"] };
 	assert.notEqual(paneOf(part), at("a"));
 	assert.equal(paneOf({ ...part, piece: [] }), "part:a:acme.notes.pane" as PaneId);
+});
+
+it("keeps one unsent chat per project", () => {
+	const draft = (place: string): Tile => ({ kind: "new", place: place as WorkspaceId });
+	const first = open(opened("a"), draft("shop"), LAYOUT, ULTRAWIDE);
+	const again = open(focus(first, at("a")), draft("shop"), LAYOUT, ULTRAWIDE);
+	assert.equal(panesOf(again.tree!).length, 2);
+	assert.equal(again.focused, paneOf(draft("shop")));
+	assert.equal(panesOf(open(again, draft("other"), LAYOUT, ULTRAWIDE).tree!).length, 3);
+});
+
+it("uses the tab that shows once another is dropped on it", () => {
+	const desk = opened("abc");
+	const dropped = edit(
+		desk,
+		{ kind: "move", pane: at("a"), paneGroup: groupOfTile(desk, "c"), before: null },
+		ULTRAWIDE,
+	);
+	assert.equal(usedOf(dropped), at("a"));
+	assert.equal(usedOf(parseDesk({ ...dropped, focused: at("c") })!), at("a"));
+});
+
+it("opens a chat as a tab where one more tile would be too small to use", () => {
+	const laptop = { width: 1140, height: 780 };
+	const desk = opened("abcdefghi", laptop);
+	assert.equal(panesOf(desk.tree!).length, 9);
+	assert.equal(usedOf(desk), at("i"));
+	for (const { area } of sizesOf(desk.tree!, laptop))
+		assert.ok(area.width >= 320 && area.height >= 320, `${area.width} × ${area.height}`);
+	assert.equal(drawn(opened("ab", { width: 500, height: 500 }).tree), "a+b");
+});
+
+it("reads no desk larger or deeper than one it wrote", () => {
+	const names = Array.from({ length: 15 }, (_, n) => `s${n}`);
+	const many = parseDesk({
+		...EMPTY,
+		tree: paneTree(names.map(at)),
+		tiles: Object.fromEntries(names.map((name) => [at(name), chat(name)])),
+	})!;
+	assert.equal(panesOf(many.tree!).length, MOST_TILES);
+	assert.equal(Object.keys(many.tiles).length, MOST_TILES);
+	const deep = `${'{"kind":"split","direction":"row","sizes":[1],"children":['.repeat(5000)}null${"]}".repeat(5000)}`;
+	const good = { name: "good", desk: opened("ab") };
+	const bad = { name: "bad", desk: { ...EMPTY, tree: JSON.parse(deep) } };
+	assert.deepEqual(parseSaved([bad, good, good]), [good]);
+});
+
+/** As text, its shares to nine places: reading a tree back adds them up anew. */
+const rounded = (desk: Desk | undefined) =>
+	JSON.stringify(desk, (_key, value) => (typeof value === "number" ? Number(value.toFixed(9)) : value));
+
+it("stays whole whatever is done to it, in any order", () => {
+	let seed = 7;
+	const random = () => {
+		seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+		return seed / 2 ** 32;
+	};
+	const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!;
+	let desk = opened("abc");
+	for (let step = 0; step < 5000; step++) {
+		const area = { width: 400 + Math.floor(random() * 3400), height: 400 + Math.floor(random() * 1800) };
+		const tile = () => chat(pick([..."abcdefghijklmnopqr"]));
+		if (desk.tree === null) desk = open(desk, tile(), LAYOUT, area);
+		const tree = desk.tree!;
+		const pane = () => pick(panesOf(tree));
+		const paneGroup = () => pick(groupsOf(tree)).paneGroup;
+		const edge = () => pick(["left", "right", "top", "bottom"] as const);
+		desk = pick<() => Desk>([
+			() => open(desk, tile(), LAYOUT, area),
+			() => open(desk, tile(), { at: edge(), group: paneGroup() }, area),
+			() => open(desk, tile(), { at: "place", pane: pane() }, area),
+			() => close(desk, [pane(), pane()], area),
+			() => focus(desk, pane()),
+			() => toFront(desk),
+			() => swap(desk, pick(["left", "right", "up", "down"] as const)),
+			() => withLayout(desk, pick(LAYOUTS), area),
+			() => flip(desk, area),
+			() => refit(desk, area),
+			() => toggleFull(desk),
+			() => edit(desk, { kind: "split", pane: pane(), paneGroup: paneGroup(), edge: edge() }, area),
+			() => edit(desk, { kind: "move", pane: pane(), paneGroup: paneGroup(), before: null }, area),
+		])();
+		const panes = desk.tree === null ? [] : panesOf(desk.tree);
+		const told = `step ${step}`;
+		assert.ok(panes.length <= MOST_TILES, told);
+		assert.deepEqual([...panes].sort(), Object.keys(desk.tiles).sort(), told);
+		assert.equal(rounded(parseDesk(JSON.parse(JSON.stringify(desk)))), rounded(desk), told);
+		if (desk.tree === null) continue;
+		assert.equal(groupOf(desk.tree, usedOf(desk)!)?.active, usedOf(desk), told);
+		assert.ok(
+			sizesOf(desk.tree, area).every((each) => each.area.width > 0 && each.area.height > 0),
+			told,
+		);
+	}
 });

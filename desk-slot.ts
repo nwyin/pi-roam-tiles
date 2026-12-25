@@ -12,5 +12,8 @@ export const SavedSlot = web.pageSlot<readonly SavedDesk[]>("saved", {
 	stored: { version: 1, parse: parseSaved, evict: "last" },
 });
 
+/** Whether the browser refused to store the last save (its storage is full or off): it is gone with the page then. */
+export const SavedRefusedSlot = web.pageSlot<boolean>("saved-refused", { initial: false });
+
 /** The room the tiles last had: a chat sent there from elsewhere is laid out for it. */
 export const AreaSlot = web.pageSlot<Area>("area", { initial: { width: 1600, height: 900 } });

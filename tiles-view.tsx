@@ -7,8 +7,11 @@ import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	AddIcon,
 	ChatBubbleIcon,
+	ErrorLine,
+	slotOf,
 	type ThingViewProps,
 	useCommand,
+	useHost,
 	useLocate,
 	useMessages,
 	useNarrowViewport,
@@ -16,10 +19,11 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { useOpenCommandMenu } from "@earendil-works/pi-roam/v1/web/commands";
 import { type Pane, type PaneId, PaneLayout } from "@earendil-works/pi-roam/v1/web/layout";
-import { type FocusEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { AddPage, SavedPage } from "./add-page.tsx";
+import { AskingChats } from "./asking.tsx";
+import { Boundary, TileBoundary } from "./boundary.tsx";
 import { AddTile, FlipLayout, FullTile, NewChatTile, NextLayout, SavedTiles, Swap, ToFront } from "./commands.ts";
-import type { TilesKind } from "./contract.ts";
 import {
 	atPiece,
 	close,
@@ -40,31 +44,49 @@ import {
 	type Where,
 	withLayout,
 } from "./desk.ts";
-import { AreaSlot, DeskSlot } from "./desk-slot.ts";
+import { AreaSlot, DeskSlot, SavedRefusedSlot } from "./desk-slot.ts";
 import { DropOnTiles } from "./drop.tsx";
+import { useFocusOfThePerson } from "./focus-guard.ts";
 import type { Area } from "./layouts.ts";
 import { messages } from "./messages.ts";
+import type { TilesKind } from "./own.ts";
 import { SidebarOpens } from "./sidebar.tsx";
 import { type TileActions, TileContent } from "./tile-content.tsx";
-import { iconOf, TileName, useNamesOfTiles } from "./tile-names.tsx";
+import { iconOf, NoName, TileName, useNamesOfTiles } from "./tile-names.tsx";
 import styles from "./tiles.module.css";
 import { TilesBar } from "./tiles-bar.tsx";
 
 const LAYOUT: Where = { at: "layout" };
 const NO_TILES: readonly [PaneId, Tile][] = [];
 
-export function TilesScreen({ thing }: ThingViewProps<typeof TilesKind, readonly ["ready"]>) {
+type ScreenProps = ThingViewProps<typeof TilesKind, readonly ["ready"]>;
+
+export const TilesScreen = (props: ScreenProps) => (
+	<AskingChats>
+		<Screen {...props} />
+	</AskingChats>
+);
+
+function Screen({ thing }: ScreenProps) {
 	const { t } = useMessages(messages);
 	const narrow = useNarrowViewport();
-	const [desk, setDesk] = usePageSlot(DeskSlot);
+	const host = useHost();
+	const [desk] = usePageSlot(DeskSlot);
+	const [savedRefused] = usePageSlot(SavedRefusedSlot);
 	const [area, setArea] = usePageSlot(AreaSlot);
 	const latest = useRef({ desk, area });
 	useLayoutEffect(() => {
 		latest.current = { desk, area };
 	});
 	const change = useCallback(
-		(next: (desk: Desk, area: Area) => Desk) => setDesk((now) => next(now, latest.current.area)),
-		[setDesk],
+		(next: (desk: Desk, area: Area) => Desk) => {
+			const slot = slotOf(host, DeskSlot);
+			const now = slot.read();
+			const then = next(now, latest.current.area);
+			// Setting what is there already would still write it, over what another browser tab has open.
+			if (then !== now) slot.set(then);
+		},
+		[host],
 	);
 	const root = useRef<HTMLDivElement>(null);
 	useRoomFor(root, narrow, (room) => {
@@ -92,7 +114,7 @@ export function TilesScreen({ thing }: ThingViewProps<typeof TilesKind, readonly
 		[change, openTile],
 	);
 	const place = usePlaceOf(used === undefined ? undefined : desk.tiles[used]);
-	const newChat = () => openTile({ kind: "new", key: String(Date.now()), place });
+	const newChat = () => openTile({ kind: "new", place });
 	const openMenu = useOpenCommandMenu();
 	const usedSession = sessionOfTile(used === undefined ? undefined : desk.tiles[used]);
 	const add = () =>
@@ -119,8 +141,11 @@ export function TilesScreen({ thing }: ThingViewProps<typeof TilesKind, readonly
 	useCommand(Swap.down, many ? () => change((now) => swap(now, "down")) : undefined);
 
 	const [names, report] = useNamesOfTiles();
-	// The keys are the desk's own pane ids.
-	const tiles = desk.tree === null ? NO_TILES : (Object.entries(desk.tiles) as [PaneId, Tile][]);
+	const tiles = useMemo(
+		// The keys are the desk's own pane ids.
+		() => (desk.tree === null ? NO_TILES : (Object.entries(desk.tiles) as [PaneId, Tile][])),
+		[desk.tree, desk.tiles],
+	);
 	const panes = useMemo(
 		() =>
 			tiles.map(
@@ -130,7 +155,11 @@ export function TilesScreen({ thing }: ThingViewProps<typeof TilesKind, readonly
 					icon: iconOf(pane, tile),
 					closable: true,
 					keepMounted: tile.kind !== "session",
-					content: <TileContent act={act} pane={pane} tile={tile} />,
+					content: (
+						<TileBoundary>
+							<TileContent act={act} pane={pane} tile={tile} />
+						</TileBoundary>
+					),
 				}),
 			),
 		[tiles, names, t, act],
@@ -138,7 +167,14 @@ export function TilesScreen({ thing }: ThingViewProps<typeof TilesKind, readonly
 	return (
 		<div className={styles.screen} data-tiles={desk.layout ?? "own"}>
 			{tiles.map(([pane, tile]) => (
-				<TileName key={pane} pane={pane} report={report} tile={tile} />
+				<Boundary
+					failed={() => <NoName pane={pane} report={report} />}
+					key={pane}
+					waiting={null}
+					what="a tile's name"
+				>
+					<TileName pane={pane} report={report} tile={tile} />
+				</Boundary>
 			))}
 			{narrow ? null : <SidebarOpens open={openTile} self={thing} />}
 			<TilesBar
@@ -154,6 +190,7 @@ export function TilesScreen({ thing }: ThingViewProps<typeof TilesKind, readonly
 				saved={openMenu === undefined ? undefined : saved}
 				toggleFull={() => change(toggleFull)}
 			/>
+			{savedRefused ? <ErrorLine text={t("savedRefused")} /> : null}
 			<DropOnTiles className={styles.desk} open={openTile} root={root} {...focusGuard}>
 				{desk.tree === null ? (
 					<EmptyState.Root className={styles.empty}>
@@ -203,7 +240,9 @@ function usePlaceOf(tile: Tile | undefined): WorkspaceId {
 					? tile.workspace
 					: (tile.session as unknown as WorkspaceId);
 	const located = useLocate(at === undefined ? undefined : { kind: "workspace", workspace: at });
-	if (located.kind !== "ready") return tile?.kind === "new" ? tile.place : PI_WORKSPACE;
+	// As it says, so that another new chat there finds this one.
+	if (tile?.kind === "new") return tile.place;
+	if (located.kind !== "ready") return PI_WORKSPACE;
 	return (
 		located.path.findLast(({ kind, present }) => present && kind !== SessionWorkspace.name)?.workspace ?? PI_WORKSPACE
 	);
@@ -225,51 +264,4 @@ function useRoomFor(root: RefObject<HTMLElement | null>, narrow: boolean, change
 		observer.observe(element);
 		return () => observer.disconnect();
 	}, [root, narrow]);
-}
-
-/** The tile of the grid at `root` holding `element` (never a pane of a session's own grid inside it). */
-function tileAt(root: HTMLElement | null, element: Element): PaneId | undefined {
-	const grid = root?.querySelector("[data-pane-layout]");
-	for (let body = element.closest<HTMLElement>("[data-pane-body]"); body; ) {
-		if (body.closest("[data-pane-layout]") === grid) return body.dataset.pane as PaneId | undefined;
-		body = body.parentElement?.closest<HTMLElement>("[data-pane-body]") ?? null;
-	}
-	return undefined;
-}
-
-/** How long after a press or Tab a move of the focus is still the person's. */
-const PERSON_MS = 600;
-
-/**
- * The tile in use follows the keyboard's focus where the person moved it. A message field takes the focus by itself
- * once its chat has loaded: with several loading, or one loading late, that would take the words someone types
- * elsewhere, so it is given back.
- */
-function useFocusOfThePerson(
-	root: RefObject<HTMLDivElement | null>,
-	used: PaneId | undefined,
-	use: (pane: PaneId) => void,
-) {
-	const moved = useRef<{ readonly at: number; readonly pane: PaneId | undefined }>({
-		at: Number.NEGATIVE_INFINITY,
-		pane: undefined,
-	});
-	const pressed = (target: EventTarget) => {
-		moved.current = { at: performance.now(), pane: tileAt(root.current, target as Element) };
-	};
-	return {
-		onPointerDownCapture: (event: { readonly target: EventTarget }) => pressed(event.target),
-		onKeyDownCapture: (event: { readonly key: string }) => {
-			if (event.key === "Tab") moved.current = { at: performance.now(), pane: undefined };
-		},
-		onFocusCapture: (event: FocusEvent) => {
-			const pane = tileAt(root.current, event.target);
-			if (pane === undefined || pane === used) return;
-			const { at, pane: where } = moved.current;
-			if (performance.now() - at < PERSON_MS && (where === undefined || where === pane)) return use(pane);
-			const from = event.relatedTarget;
-			if (from instanceof HTMLElement && from.isConnected) from.focus({ preventScroll: true });
-			else (event.target as HTMLElement).blur();
-		},
-	};
 }

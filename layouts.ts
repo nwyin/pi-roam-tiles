@@ -11,8 +11,8 @@ export type Layout = (typeof LAYOUTS)[number];
 
 export type Area = { readonly width: number; readonly height: number };
 
-/** The smallest tile a chat can be used in. */
-const LEAST: Area = { width: 320, height: 240 };
+/** The smallest tile a chat can be used in: below it the tabs and the message field leave no room for the messages. */
+const LEAST: Area = { width: 320, height: 320 };
 
 export const MAIN_SHARE = 0.55;
 
@@ -131,7 +131,8 @@ export function sizesOf(node: PaneNode, area: Area): { readonly group: PaneGroup
 	});
 }
 
-const fits = (node: PaneNode, area: Area) =>
+/** Whether every tile of `node` has room enough in `area`. */
+export const fits = (node: PaneNode, area: Area) =>
 	sizesOf(node, area).every((each) => each.area.width >= LEAST.width - 0.5 && each.area.height >= LEAST.height - 0.5);
 
 /** Whether `one` squeezes its tiles more than `other`: by width first, which a chat needs most. */

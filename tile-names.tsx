@@ -14,6 +14,8 @@ import type { PaneId } from "@earendil-works/pi-roam/v1/web/layout";
 import { SessionMark } from "@earendil-works/pi-roam/v1/web/sessions";
 import { SessionParts, WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ComponentType, useCallback, useEffect, useState } from "react";
+import { useIsAsking } from "./asking.tsx";
+import { Boundary } from "./boundary.tsx";
 import type { Tile } from "./desk.ts";
 import { messages } from "./messages.ts";
 import styles from "./tiles.module.css";
@@ -46,7 +48,13 @@ export function TileName({
 	readonly tile: Tile;
 	readonly report: Report;
 }) {
-	useEffect(() => () => report(pane, undefined), [pane, report]);
+	useEffect(
+		() => () => {
+			report(pane, undefined);
+			icons.delete(pane);
+		},
+		[pane, report],
+	);
 	switch (tile.kind) {
 		case "session":
 			return <SessionName onName={(name) => report(pane, name)} session={tile.session} />;
@@ -57,6 +65,14 @@ export function TileName({
 		case "new":
 			return null;
 	}
+}
+
+/** The name of a tile whose own can't be told. */
+export function NoName({ pane, report }: { readonly pane: PaneId; readonly report: Report }) {
+	const { t } = useMessages(messages);
+	const name = t("gone");
+	useEffect(() => report(pane, name), [pane, report, name]);
+	return null;
 }
 
 const INFO = ["info"] as const;
@@ -74,8 +90,13 @@ function SessionName({
 	readonly session: SessionId;
 	readonly onName: (name: string | undefined) => void;
 }) {
+	const { t } = useMessages(messages);
 	const name = useSessionName(session);
-	useEffect(() => onName(name));
+	const attention = useAttention(session);
+	// In words too: a screen reader isn't told of a tab's icon, and a dot's colour alone says little.
+	const told = attention === "needs-you" ? "nameNeedsYou" : attention === "failed" ? "nameFailed" : undefined;
+	const full = name === undefined || told === undefined ? name : t(told, name);
+	useEffect(() => onName(full));
 	return null;
 }
 
@@ -128,16 +149,27 @@ export function iconOf(pane: PaneId, tile: Tile): ComponentType {
 			: tile.kind === "part"
 				? () => <PartIcon part={tile.part} />
 				: () => <ThingIcon tile={tile} />;
-	icons.set(pane, made);
-	return made;
+	const safe = () => (
+		<Boundary failed={() => <DraftIcon />} waiting={null} what="a tile's icon">
+			{made()}
+		</Boundary>
+	);
+	icons.set(pane, safe);
+	return safe;
 }
 
 const ACTIVITY = ["activity"] as const;
 
+function useAttention(session: SessionId) {
+	const asking = useIsAsking(session);
+	const held = useWorkspace(session as unknown as WorkspaceId, ACTIVITY);
+	if (asking) return "needs-you";
+	return held.kind === "ready" ? held.held.data.activity.attention : "none";
+}
+
 function SessionIcon({ session }: { readonly session: SessionId }) {
 	const { t } = useMessages(messages);
-	const held = useWorkspace(session as unknown as WorkspaceId, ACTIVITY);
-	const attention = held.kind === "ready" ? held.held.data.activity.attention : "none";
+	const attention = useAttention(session);
 	switch (attention) {
 		case "needs-you":
 			return <span className={styles.needsYou} data-tile-needs-you="" title={t("needsYou")} />;

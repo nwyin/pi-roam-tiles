@@ -1,5 +1,6 @@
 // What the command menu lists for the tiles: everything that can be one, and the desks saved by name.
 import {
+	type MessageData,
 	PI_WORKSPACE,
 	type RolePlaceRow,
 	RolePlaces,
@@ -28,11 +29,12 @@ import { ThingPages } from "@earendil-works/pi-roam/v1/web/kit";
 import { panesOf } from "@earendil-works/pi-roam/v1/web/layout";
 import { SessionParts } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useMemo } from "react";
-import { TilesKind } from "./contract.ts";
-import { paneOf, saveable, type Tile, withSaved } from "./desk.ts";
-import { AreaSlot, DeskSlot, SavedSlot } from "./desk-slot.ts";
+import { paneOf, refit, saveable, type Tile, withSaved } from "./desk.ts";
+import { AreaSlot, DeskSlot } from "./desk-slot.ts";
 import { SavedIcon, TilesIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
+import { TilesKind } from "./own.ts";
+import { useSaved } from "./saved.ts";
 
 const SESSIONS = {
 	under: PI_WORKSPACE,
@@ -79,6 +81,8 @@ export function AddPage({
 	const places = useHeld(RolePlaces, SESSIONS, LIST);
 	const rows = places.kind === "ready" ? places.held.data.list.rows : undefined;
 	const chats = useMemo(() => [...(rows ?? [])].sort((a, b) => touchedAt(b) - touchedAt(a)), [rows]);
+	const top = useWorkspace(PI_WORKSPACE, INFO);
+	const atTop = top.kind === "ready" ? top.held.data.info.workspace : undefined;
 	const matching = found(chats, query, (row) => row.name).slice(0, MOST_CHATS);
 	return (
 		<>
@@ -104,7 +108,10 @@ export function AddPage({
 				</CommandGroup>
 			)}
 			{session === undefined ? null : <SideViews open={open} query={query} session={session} />}
-			<Things open={open} place={place} query={query} self={self} />
+			<Things open={open} place={place} query={query} self={self} title={messages.message("things")} />
+			{atTop === undefined || place === atTop || place === PI_WORKSPACE ? null : (
+				<Things open={open} place={atTop} query={query} self={self} title={messages.message("topThings")} />
+			)}
 		</>
 	);
 }
@@ -144,10 +151,12 @@ function Things({
 	query,
 	self,
 	open,
+	title,
 }: {
 	readonly place: WorkspaceId;
 	readonly query: string;
 	readonly self: ThingId;
+	readonly title: MessageData;
 	readonly open: (tile: Tile) => void;
 }) {
 	const listed = useThings(place);
@@ -167,7 +176,7 @@ function Things({
 	const shown = found(all, query, (row) => row.name);
 	if (shown.length === 0) return null;
 	return (
-		<CommandGroup title={messages.message("things")}>
+		<CommandGroup title={title}>
 			{shown.map(({ thing, kind, name }) => (
 				<CommandItem
 					icon={kindIcon(kind)}
@@ -187,7 +196,7 @@ export function SavedPage() {
 	const name = query.trim();
 	const [desk, setDesk] = usePageSlot(DeskSlot);
 	const [area] = usePageSlot(AreaSlot);
-	const [saved, setSaved] = usePageSlot(SavedSlot);
+	const [saved, setSaved] = useSaved();
 	const now = saveable(desk, area);
 	const matching = found(saved, query, (each) => each.name);
 	const count = (one: typeof desk) => t("tiles", one.tree === null ? 0 : panesOf(one.tree).length);
@@ -200,7 +209,7 @@ export function SavedPage() {
 							hint={count(each.desk)}
 							icon={TilesIcon}
 							key={each.name}
-							onPick={() => setDesk(each.desk)}
+							onPick={() => setDesk(refit(each.desk, area))}
 							title={each.name}
 						/>
 					))}

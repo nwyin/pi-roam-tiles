@@ -20,12 +20,13 @@ import type { RailAction, RailRow } from "@earendil-works/pi-roam/v1/web/coding"
 import { ThingPages, useRoute } from "@earendil-works/pi-roam/v1/web/kit";
 import { useEffect, useState } from "react";
 import { OpenTiles } from "./commands.ts";
-import { TilesKind } from "./contract.ts";
 import { open, type Tile } from "./desk.ts";
 import { AreaSlot, DeskSlot } from "./desk-slot.ts";
 import { TilesIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
+import { TilesKind } from "./own.ts";
 import { tilesPlugin } from "./plugin.ts";
+import { useSavedElsewhere } from "./saved.ts";
 import styles from "./tiles.module.css";
 
 type Asked = { readonly id: string; readonly kind: "place" | "thing"; readonly alone: boolean };
@@ -39,9 +40,11 @@ export function SidebarOpens({
 }) {
 	const [asked, setAsked] = useState<Asked>();
 	useEffect(() => {
+		// Anywhere on the page: another plugin's rows with the same mark open as tiles too.
 		const click = (event: MouseEvent) => {
 			if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.defaultPrevented) return;
-			const link = (event.target as Element).closest<HTMLElement>("a[data-coding-row], a[data-coding-thing]");
+			if (!(event.target instanceof Element)) return;
+			const link = event.target.closest<HTMLElement>("a[data-coding-row], a[data-coding-thing]");
 			if (link === null) return;
 			const { codingRow, codingThing } = link.dataset;
 			if (codingThing === self) return;
@@ -124,6 +127,7 @@ export function TilesHold() {
 	const links = useLinks();
 	const [, setDesk] = usePageSlot(DeskSlot);
 	const [area] = usePageSlot(AreaSlot);
+	useSavedElsewhere();
 	useEffect(() => {
 		page.open =
 			tiles &&

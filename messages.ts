@@ -29,6 +29,7 @@ export const messages = tilesPlugin.messages({
 		chats: "Chats",
 		fromChat: (name: string) => `From “${name}”, without the chat`,
 		things: "Documents, widgets and more",
+		topThings: "At the top of your Pi",
 		open: "Open now",
 		saveAs: (name: string) => `Save these tiles as “${name}”`,
 		replace: (name: string) => `Replace “${name}” with these tiles`,
@@ -37,8 +38,15 @@ export const messages = tilesPlugin.messages({
 		forget: "Forget",
 		tiles: (count: number) => (count === 1 ? "1 tile" : `${count} tiles`),
 		needsYou: "Needs you",
+		nameNeedsYou: (name: string) => `${name} (needs you)`,
+		nameFailed: (name: string) => `${name} (failed)`,
+		tileFailed: "This tile stopped with an error",
+		tileFailedText: "The other tiles aren't affected. Try again, or close it with the × on its tab.",
+		savedRefused:
+			"The browser didn't store your saved tiles: its storage is full or off. They are gone when you reload.",
 		loading: "Loading…",
 		gone: "Not available",
+		retry: "Try again",
 		partGone: "The plugin that draws this is off.",
 	},
 });

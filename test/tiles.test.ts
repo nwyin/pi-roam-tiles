@@ -1,9 +1,10 @@
 // The tiles as a person uses them: a real mouse on a real page of an ultrawide screen. `TILES_WITH` names other
 // plugins' folders to load beside.
 import assert from "node:assert/strict";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { it } from "node:test";
+import { basename, join } from "node:path";
+import { after, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, type KindName, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
@@ -12,6 +13,7 @@ import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	BROWSER_SKIP,
+	callAnswer,
 	DESKTOP,
 	openPage,
 	owner,
@@ -22,7 +24,13 @@ import {
 	thingsStore,
 } from "@earendil-works/pi-roam/v1/testing";
 
-const ROOT = fileURLToPath(new URL("../", import.meta.url));
+/** The plugin without its `node_modules`: Pi Roam's own plugins lie in there, and none may lie inside another. */
+const ROOT = join(await mkdtemp(join(tmpdir(), "tiles-")), "tiles");
+await cp(fileURLToPath(new URL("../", import.meta.url)), ROOT, {
+	recursive: true,
+	filter: (path) => !["node_modules", ".git"].includes(basename(path)),
+});
+after(() => rm(join(ROOT, ".."), { recursive: true }));
 const WITH = (process.env.TILES_WITH ?? "").split(",").filter((folder) => folder !== "");
 const ULTRAWIDE = { ...DESKTOP, width: 3440, height: 1440 };
 
@@ -50,15 +58,30 @@ async function onTiles(
 		readonly key: (key: string, code: string, modifiers?: number) => Promise<void>;
 		readonly shot: (name: string) => Promise<unknown>;
 		readonly open: (path: string) => Promise<unknown>;
+		readonly store: Awaited<ReturnType<typeof thingsStore>>;
+		readonly by: { readonly kind: "person"; readonly person: string };
 	}) => Promise<void>,
-	long = false,
+	{
+		long = false,
+		beside = [],
+		errors = [],
+		first = [],
+	}: {
+		readonly long?: boolean;
+		/** Folders of plugins to load too. */
+		readonly beside?: readonly string[];
+		/** What the page is to report, in part; anything else fails the test. */
+		readonly errors?: readonly string[];
+		/** What the agents do first, before their plain answers. */
+		readonly first?: readonly string[];
+	} = {},
 ) {
-	const plugins = [ROOT, ...WITH, TEST_MODEL_PROVIDER];
+	const plugins = [ROOT, ...WITH, ...beside, TEST_MODEL_PROVIDER];
 	const page = await openPage({ plugins, as: owner, viewport, allowWarnings: "the test model" }, context);
 	try {
 		const store = await thingsStore(page.server.host, context);
 		const by = { kind: "person", person: page.as.person } as const;
-		const script = Array.from({ length: 12 }, (_, at) => `${long ? LONG : ""}\n\nAnswer ${at}.`);
+		const script = [...first, ...Array.from({ length: 12 }, (_, at) => `${long ? LONG : ""}\n\nAnswer ${at}.`)];
 		const provider = await testModelProvider(page.server, { workspace: store.pi, by: page.as, script }, context);
 		const project = await store.makeWorkspace(
 			{ kind: Project.name, workspace: store.pi, name: "Webshop", input: { folder: tmpdir() }, by },
@@ -80,6 +103,14 @@ async function onTiles(
 			store.make({ kind, workspace: project, name, input, by }, context);
 		ids.plan = (await thing(DocumentKind.name, "Plan", { markdown: "# Plan\n\nShip the webshop" })) as never;
 		ids.clock = (await thing(WidgetKind.name, "Clock", { html: "<!doctype html><h1>12:00</h1>" })) as never;
+		const top = {
+			kind: DocumentKind.name,
+			workspace: store.pi,
+			name: "Roadmap",
+			input: { markdown: "# Roadmap" },
+			by,
+		};
+		ids.roadmap = (await store.make(top, context)) as never;
 		const b = page.browser;
 		await page.open("/?app=pi.coding.app");
 		if (viewport !== PHONE) {
@@ -109,19 +140,59 @@ async function onTiles(
 			},
 			shot: (name) => b.screenshot(join(SHOTS, `tiles-${name}.png`)),
 			open: (path) => page.open(path),
+			store,
+			by,
 		});
+		// The page's too: what looks right may have thrown on the way.
+		assert.deepEqual(
+			b.errors.filter((told) => !errors.some((each) => told.includes(each))),
+			[],
+		);
 		assert.deepEqual(page.server.errors, []);
 	} finally {
 		await page.close(context);
 	}
 }
 
-const KEYS: Readonly<Record<string, number>> = { Semicolon: 186, Space: 32, ArrowLeft: 37, ArrowRight: 39, Enter: 13 };
+const KEYS: Readonly<Record<string, number>> = {
+	Semicolon: 186,
+	Space: 32,
+	ArrowLeft: 37,
+	ArrowRight: 39,
+	Enter: 13,
+	Tab: 9,
+};
 const CTRL = 2;
 const ALT = 1;
+const SHIFT = 8;
 
 const rowOf = (id: WorkspaceId | undefined) => `[data-coding-row="${id}"]`;
 const names = (b: Browser, wanted: string) => b.wait(`${NAMES} === "${wanted}"`);
+
+const BAR = (label: string) => `[data-tiles-bar] [aria-label="${label}"]`;
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Picks what `title` is part of in the menu behind `button`, found by typing `query`. */
+async function pick(b: Browser, button: string, query: string, title: string, seen = async () => {}) {
+	await b.click(BAR(button));
+	await b.wait(`document.activeElement.matches('input[role="combobox"], [role="dialog"] input')`);
+	await b.call("Input.insertText", { text: query });
+	const found = `[...document.querySelectorAll('[role="option"]')].find((one) => one.textContent.includes("${title}"))`;
+	await b.wait(`${found} !== undefined`);
+	await seen();
+	await b.evaluate(`${found}.click()`);
+	await b.wait(`document.querySelector('[role="option"]') === null`);
+}
+
+const here = (b: Browser) => b.evaluate<string>("location.pathname + location.search");
+/** The tile the keyboard is in. */
+const TYPING_IN = `document.activeElement.closest("[data-tile]")?.dataset.tile`;
+
+/** As a message field does once its chat has loaded: one the page has not seen yet takes the focus. */
+const loadsLate = (b: Browser, id: WorkspaceId | undefined) =>
+	b.evaluate(
+		`{ const field = document.createElement("textarea"); document.querySelector('[data-tile="${id}"]').append(field); field.focus(); field.remove(); }`,
+	);
 
 async function threeOpen(b: Browser, ids: Readonly<Record<string, WorkspaceId>>) {
 	await b.click("[data-tiles-open]");
@@ -250,25 +321,20 @@ it("takes a chat dragged from the sidebar beside a tile, or in its place", { ski
 it("adds a chat's diff, a new chat and a saved set from the command menu", { skip: BROWSER_SKIP }, async () => {
 	await onTiles(ULTRAWIDE, async ({ b, ids, shot }) => {
 		await threeOpen(b, ids);
-		const pick = async (button: string, query: string, title: string) => {
-			await b.evaluate(
-				`[...document.querySelectorAll("[data-tiles-bar] button")].find((one) => one.getAttribute("aria-label") === "${button}").click()`,
-			);
-			await b.wait(`document.activeElement.matches('input[role="combobox"], [role="dialog"] input')`);
-			await b.call("Input.insertText", { text: query });
-			const found = `[...document.querySelectorAll('[role="option"]')].find((one) => one.textContent.includes("${title}"))`;
-			await b.wait(`${found} !== undefined`);
-			await shot(`menu-${query}`);
-			await b.evaluate(`${found}.click()`);
-			await b.wait(`document.querySelector('[role="option"]') === null`);
-		};
-		await pick("Saved tiles…", "three", "Save these tiles as");
-		await pick("Add a tile…", "Changes", "Changes");
+		const choose = (button: string, query: string, title: string) =>
+			pick(b, button, query, title, async () => void (await shot(`menu-${query}`)));
+		await choose("Saved tiles…", "three", "Save these tiles as");
+		await choose("Add a tile…", "Changes", "Changes");
 		await names(b, "Alpha,Beta,Gamma,Changes · Gamma");
-		await pick("Add a tile…", "Terminals", "Terminals");
+		// What is at the top of the Pi is listed from any project.
+		await choose("Add a tile…", "Roadmap", "Roadmap");
+		await names(b, "Alpha,Beta,Gamma,Changes · Gamma,Roadmap");
+		await b.click(`[data-pane-close="thing:${ids.roadmap}"]`);
+		await names(b, "Alpha,Beta,Gamma,Changes · Gamma");
+		await choose("Add a tile…", "Terminals", "Terminals");
 		await names(b, "Alpha,Beta,Gamma,Changes · Gamma,Terminals · Gamma");
 		await shot("parts");
-		await pick("Saved tiles…", "three", "three");
+		await choose("Saved tiles…", "three", "three");
 		await names(b, "Alpha,Beta,Gamma");
 
 		await b.evaluate(
@@ -310,13 +376,12 @@ it("lets no message field that loads late take the words", { skip: BROWSER_SKIP 
 	await onTiles(ULTRAWIDE, async ({ b, ids }) => {
 		await threeOpen(b, ids);
 		await b.click(`[data-tile="${ids.Gamma}"] [data-message]`);
-		await new Promise((resolve) => setTimeout(resolve, 700));
-		const at = `document.activeElement.closest("[data-tile]")?.dataset.tile`;
-		await b.evaluate(`${FIELDS}[0].focus()`);
-		assert.equal(await b.evaluate(at), ids.Gamma);
+		await pause(700);
+		await loadsLate(b, ids.Alpha);
+		assert.equal(await b.evaluate(TYPING_IN), ids.Gamma);
 		assert.equal(await b.evaluate(USED), "Gamma");
 		await b.click(`[data-tile="${ids.Beta}"] [data-message]`);
-		assert.equal(await b.evaluate(at), ids.Beta);
+		assert.equal(await b.evaluate(TYPING_IN), ids.Beta);
 		await b.wait(`${USED} === "Beta"`);
 	});
 });
@@ -368,7 +433,7 @@ it("keeps long chats at their newest message, and the place where someone reads"
 				at,
 			);
 		},
-		true,
+		{ long: true },
 	);
 });
 
@@ -409,4 +474,269 @@ it("opens a chat alone as ever: from elsewhere, or with Alt", { skip: BROWSER_SK
 		await b.wait(`document.querySelector('[data-coding-session="${ids.Alpha}"]') !== null`);
 		assert.equal(await b.evaluate(`document.querySelector("[data-tiles]")`), null);
 	});
+});
+
+it("keeps the keyboard where it was over a reload, in any tile", { skip: BROWSER_SKIP }, async () => {
+	await onTiles(ULTRAWIDE, async ({ b, ids, open }) => {
+		await threeOpen(b, ids);
+		// A tile without a message field is in use: every chat's field takes the focus as it loads.
+		await b.click(`[data-coding-thing="${ids.plan}"]`);
+		await names(b, "Alpha,Beta,Gamma,Plan");
+		const address = await here(b);
+		for (let load = 0; load < 3; load++) {
+			await open(address);
+			await b.wait(`${FIELDS}.length === 3`);
+			await pause(700);
+			assert.equal(await b.evaluate(USED), "Plan");
+			assert.ok([undefined, null, ids.plan].includes(await b.evaluate(TYPING_IN)), "no chat took the keyboard");
+		}
+	});
+});
+
+it("follows Tab, a jump of a screen reader and a press inside a widget", { skip: BROWSER_SKIP }, async () => {
+	await onTiles(ULTRAWIDE, async ({ b, ids, key }) => {
+		await threeOpen(b, ids);
+		await b.click(`[data-coding-thing="${ids.clock}"]`);
+		await b.wait(`document.querySelector('[data-tile="${ids.clock}"] iframe') !== null`);
+		await b.click(`[data-tile="${ids.Alpha}"] [data-message]`);
+		await b.wait(`${USED} === "Alpha"`);
+		await pause(700);
+
+		// A field that loads late right after a Tab: the Tab was for the move it made, not for this one.
+		await key("Tab", "Tab", SHIFT);
+		await key("Tab", "Tab");
+		assert.equal(await b.evaluate(TYPING_IN), ids.Alpha);
+		await loadsLate(b, ids.Beta);
+		assert.equal(await b.evaluate(TYPING_IN), ids.Alpha);
+
+		// Shift+Tab from behind the tiles goes into the last one.
+		await b.evaluate(
+			`document.body.append(Object.assign(document.createElement("button"), { id: "behind" })); document.getElementById("behind").focus()`,
+		);
+		await key("Tab", "Tab", SHIFT);
+		await b.evaluate(`document.getElementById("behind").remove()`);
+		await b.wait(`${USED} === "Clock"`);
+
+		// A screen reader moves the focus without a key or a press the page sees.
+		await b.evaluate(`document.querySelector('[data-tile="${ids.Gamma}"] button').focus()`);
+		await b.wait(`${USED} === "Gamma"`);
+		await pause(3100);
+		await b.evaluate(`document.querySelector('[data-tile="${ids.Beta}"] [data-message]').focus()`);
+		await b.wait(`${USED} === "Beta"`);
+
+		await b.click(`[data-tile="${ids.clock}"] iframe`);
+		await b.wait(`${USED} === "Clock"`);
+	});
+});
+
+it("closes the tab that shows, not the one it was dropped on", { skip: BROWSER_SKIP }, async () => {
+	await onTiles(ULTRAWIDE, async ({ b, ids, key }) => {
+		await threeOpen(b, ids);
+		const tab = (name: string) => `[data-pane-tab="session:${ids[name]}"]`;
+		const onto = await b.box(tab("Gamma"));
+		await b.drag(tab("Alpha"), onto.x + onto.width - 4, onto.y + onto.height / 2);
+		await names(b, "Beta,Gamma+Alpha");
+		await key(";", "Semicolon", CTRL);
+		await key("w", "KeyW");
+		await names(b, "Beta,Gamma");
+	});
+});
+
+it("keeps one unsent chat per project", { skip: BROWSER_SKIP }, async () => {
+	await onTiles(ULTRAWIDE, async ({ b, ids }) => {
+		await b.click("[data-tiles-open]");
+		await b.wait(`document.querySelector("[data-tiles]") !== null`);
+		await b.click(rowOf(ids.Alpha));
+		await names(b, "Alpha");
+		await pause(500);
+		await b.click(BAR("New chat in a tile"));
+		await names(b, "Alpha,New chat");
+		await b.click('[data-tile="new"] [data-message]');
+		await b.call("Input.insertText", { text: "half a thought" });
+		await b.click(BAR("New chat in a tile"));
+		await b.click(rowOf(ids.Alpha));
+		await b.click(BAR("New chat in a tile"));
+		await pause(300);
+		assert.equal(await b.evaluate(NAMES), "Alpha,New chat");
+		assert.equal(
+			await b.evaluate(`document.querySelector('[data-tile="new"] [data-message]').innerText`),
+			"half a thought",
+		);
+	});
+});
+
+/** A plugin with a side view that throws and one that never loads. Written out, as no plugin may lie inside another. */
+const BROKEN = "nwyin.tiles-test-broken";
+const BROKEN_WEB = `import { defineFacet, plugin, Translations } from "@earendil-works/pi-roam/v1";
+import { TerminalIcon, plugin as webPlugin } from "@earendil-works/pi-roam/v1/web";
+import { SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
+const messages = plugin("${BROKEN}").messages({ en: { throws: "Throwing view", waits: "Waiting view" } });
+const web = webPlugin("${BROKEN}");
+const never = new Promise(() => {});
+const views = { throws: () => { throw new Error("the throwing view threw"); }, waits: () => { throw never; } };
+export default defineFacet((_host, self) => {
+	self.contribute(Translations, messages.translations);
+	self.contribute(SessionParts, ["throws", "waits"].map((name) =>
+		sidePart({ token: web.sidePart(name), title: messages.message(name), icon: TerminalIcon, component: views[name] })));
+});
+`;
+
+async function brokenPlugin(): Promise<string> {
+	const folder = await mkdtemp(join(tmpdir(), "tiles-broken-"));
+	const manifest = {
+		name: BROKEN,
+		version: "0.1.0",
+		title: "Broken",
+		description: "Broken.",
+		requires: ["pi.transcript"],
+	};
+	await writeFile(join(folder, "plugin.json"), JSON.stringify(manifest));
+	await writeFile(join(folder, "web.js"), BROKEN_WEB);
+	return folder;
+}
+
+it("goes on beside a view that throws and one that never loads", { skip: BROWSER_SKIP }, async () => {
+	const broken = await brokenPlugin();
+	after(() => rm(broken, { recursive: true }));
+	await onTiles(
+		ULTRAWIDE,
+		async ({ b, ids, open, shot }) => {
+			await threeOpen(b, ids);
+			await pick(b, "Add a tile…", "Throwing", "Throwing view");
+			await b.wait(`document.querySelector("[data-tile-failed]") !== null`);
+			await b.click(rowOf(ids.Alpha));
+			await pick(b, "Add a tile…", "Waiting", "Waiting view");
+			const all = "Alpha,Beta,Gamma,Throwing view · Gamma,Waiting view · Alpha";
+			await names(b, all);
+			await shot("broken");
+			await open(await here(b));
+			await names(b, all);
+			await b.wait(`${FIELDS}.length === 3`);
+			for (const [part, session] of [
+				["throws", ids.Gamma],
+				["waits", ids.Alpha],
+			])
+				await b.click(`[data-pane-close="part:${session}:${BROKEN}.${part}"]`);
+			await names(b, "Alpha,Beta,Gamma");
+			await b.click(`[data-tile="${ids.Alpha}"] [data-message]`);
+			await b.call("Input.insertText", { text: "still here" });
+			await b.wait(`document.querySelector('[data-tile="${ids.Alpha}"] [data-message]').innerText === "still here"`);
+		},
+		{ beside: [broken], errors: ["the throwing view threw"] },
+	);
+});
+
+it("shares saved tiles between browser tabs, and says when they weren't stored", { skip: BROWSER_SKIP }, async () => {
+	await onTiles(ULTRAWIDE, async ({ b, ids, tiles, open }) => {
+		await threeOpen(b, ids);
+		const save = (name: string) => pick(b, "Saved tiles…", name, "Save these tiles as");
+		const stored = (slot: string) =>
+			`JSON.parse(Object.entries(localStorage).find(([key]) => key.includes("nwyin.tiles.${slot}"))[1]).value`;
+		const saved = `${stored("saved")}.map((one) => one.name).join()`;
+		await save("first");
+		await b.evaluate(`void (window.two = window.open(location.href, "two"))`);
+		await b.wait(`two.document.querySelectorAll("[data-tiles] [data-message]").length === 3`);
+		await b.click(rowOf(ids.Delta));
+		await names(b, "Alpha,Beta,Gamma,Delta");
+		await save("later");
+		// The other tab forgets one: it knows of the newer one, and leaves it.
+		await b.evaluate(`two.document.querySelector('${BAR("Saved tiles…")}').click()`);
+		const options = `[...two.document.querySelectorAll('[role="option"]')]`;
+		await b.wait(`${options}.filter((one) => one.textContent.startsWith("later")).length === 2`);
+		await b.evaluate(`${options}.findLast((one) => one.textContent === "first").click()`);
+		await b.wait(`${saved} === "later"`);
+		// Its window changing size writes nothing over what is open here.
+		await b.evaluate(`two.document.querySelector("[data-tiles]").style.width = "85%"`);
+		await pause(300);
+		assert.equal(await b.evaluate(`Object.keys(${stored("desk")}.tiles).length`), 4);
+		await b.evaluate("two.close()");
+
+		await b.size({ ...ULTRAWIDE, width: 1500, height: 1000 });
+		await b.click(`[data-pane-close="session:${ids.Delta}"]`);
+		await pick(b, "Saved tiles…", "later", "later");
+		await b.wait(`${GROUPS}.length === 4`);
+		await pause(300);
+		assert.ok(
+			(await tiles()).every(({ width }) => width >= 319),
+			"laid out for this window",
+		);
+
+		await b.evaluate(
+			`{ const write = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) { if (key.includes("nwyin.tiles.saved")) throw new DOMException("full", "QuotaExceededError"); write.call(this, key, value); }; }`,
+		);
+		await save("lost");
+		await b.wait(`document.querySelector("[data-tiles]").textContent.includes("didn't store your saved tiles")`);
+		await open(await here(b));
+		await b.wait(`${GROUPS}.length === 4`);
+		assert.equal(await b.evaluate(saved), "later");
+	});
+});
+
+it("leads to a session's own documents, and says so when a chat is gone", { skip: BROWSER_SKIP }, async () => {
+	await onTiles(ULTRAWIDE, async ({ b, ids, store, by }) => {
+		const document = {
+			kind: DocumentKind.name,
+			workspace: ids.Alpha!,
+			name: "Note",
+			input: { markdown: "# Note" },
+			by,
+		};
+		await store.make(document as never, context);
+		await threeOpen(b, ids);
+		await b.wait(
+			`document.querySelector('[data-tile="${ids.Alpha}"] [data-coding-things]')?.checkVisibility() === true`,
+		);
+		await store.removeWorkspace({ workspace: ids.Beta! }, context);
+		await b.wait(`${NAMES} === "Alpha,Not available,Gamma"`);
+		assert.equal(await b.evaluate(`${FIELDS}.length`), 2);
+		await b.click(`[data-pane-close="session:${ids.Beta}"]`);
+		await names(b, "Alpha,Gamma");
+	});
+});
+
+it("opens another plugin's rows as tiles, and leaves clicks for a new tab alone", { skip: BROWSER_SKIP }, async () => {
+	await onTiles(ULTRAWIDE, async ({ b, ids }) => {
+		await threeOpen(b, ids);
+		// Marked as Pi Roam marks its own.
+		await b.evaluate(
+			`document.body.insertAdjacentHTML("beforeend", '<a id="row" href="#" data-coding-row="${ids.Delta}">Delta</a>')`,
+		);
+		const click = (init: string) =>
+			b.evaluate<boolean>(
+				`document.getElementById("row").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ${init} }))`,
+			);
+		await b.evaluate(
+			`document.getElementById("row").addEventListener("click", (event) => { window.reached = (window.reached ?? 0) + 1; event.preventDefault(); })`,
+		);
+		await click("ctrlKey: true");
+		await click("metaKey: true");
+		await click("shiftKey: true");
+		assert.equal(await b.evaluate("window.reached"), 3);
+		assert.equal(await b.evaluate(NAMES), "Alpha,Beta,Gamma");
+		await click("");
+		await names(b, "Alpha,Beta,Gamma,Delta");
+		assert.equal(await b.evaluate("window.reached"), 3);
+	});
+});
+
+it("says on a tab, in words too, that its chat needs an answer", { skip: BROWSER_SKIP }, async () => {
+	const code = 'await tools.pi__things__workspace__ask({ question: "Which colour?", choices: ["Red", "Blue"] });';
+	await onTiles(
+		ULTRAWIDE,
+		async ({ b, ids, shot }) => {
+			await threeOpen(b, ids);
+			await b.click(`[data-tile="${ids.Alpha}"] [data-message]`);
+			await b.call("Input.insertText", { text: "ask me" });
+			await b.enter();
+			await names(b, "Alpha (needs you),Beta,Gamma");
+			await b.wait(`document.querySelectorAll("[data-tile-needs-you]").length === 1`);
+			await shot("needs-you");
+			const button = (text: string) =>
+				`[...document.querySelectorAll('[data-tile="${ids.Alpha}"] button, [data-tile="${ids.Alpha}"] label')].find((one) => one.textContent.trim() === "${text}")`;
+			await b.evaluate(`${button("Blue")}.click()`);
+			await b.evaluate(`${button("Submit")}?.click()`);
+			await names(b, "Alpha,Beta,Gamma");
+		},
+		{ first: [callAnswer("codemode", { code })] },
+	);
 });

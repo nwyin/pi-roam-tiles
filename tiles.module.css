@@ -47,6 +47,11 @@
 	margin: auto;
 }
 
+.notice {
+	margin: auto;
+	padding: var(--semantic-dimension-space-padding-large);
+}
+
 /* The tile in use, among the grid's own groups: never a group of a session's grid inside a tile. */
 .desk [data-pane-group][data-focused]:not([data-pane-group] [data-pane-group])::after {
 	border: 1px solid var(--semantic-color-border-information);
@@ -84,8 +89,10 @@
 	padding: var(--semantic-dimension-space-padding-large);
 }
 
-/* The tile's own tab names the session: its header would say it again, unless a plugin put something there. */
-.session [data-coding-session] > div:has(> [data-coding-session-header]):not(:has([data-coding-header-item])) {
+/* The tile's own tab names the session: its header would say it again, unless it holds more: something a plugin put
+   there, or the way to the session's own documents and widgets. */
+.session [data-coding-session]
+	> div:has(> [data-coding-session-header]):not(:has([data-coding-header-item], [data-coding-things])) {
 	display: none;
 }
 
